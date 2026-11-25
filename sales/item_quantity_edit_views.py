@@ -75,6 +75,21 @@ def item_quantity_checks(request, date):
     return JsonResponse({"ok": True, "saved": saved})
 
 
+@require_http_methods(["GET", "POST"])
+@menu_permission_required("can_view_item_quantity", json=True)
+def item_quantity_adjust(request, date):
+    """製造の±の記録（{product_id, n, note, base}）と取消（{void: id}）。その場で保存し、その日の記録を返す。"""
+    d = _date(date)
+    if request.method == "POST":
+        if d not in iqe.editable_dates(timezone.localdate()):
+            return JsonResponse({"ok": False, "error": "閲覧のみの日付"}, status=403)
+        body = _body(request)
+        act = iqe.void_adjustment if isinstance(body, dict) and "void" in body else iqe.record_adjustment
+        if act(d, request.user, body, timezone.localdate()) is None:
+            return JsonResponse({"ok": False}, status=400)
+    return JsonResponse({"ok": True, "memos": iqe.adjustments(d)})
+
+
 @menu_permission_required("can_view_item_quantity")
 def item_quantity_print(request, date):
     """印刷内容（その日の修正を1枚の紙にまとめたもの・見るだけ）。プリンターをつなぐ前に中身を確かめる。"""

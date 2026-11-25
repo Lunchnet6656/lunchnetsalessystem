@@ -44,7 +44,8 @@
   function nPending() { return Object.keys(pend).length + (inflight ? Object.keys(inflight).length : 0); }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function fmt(n) { return n.toLocaleString('ja-JP'); }
-  function diffText(d) { return d === 0 ? '（±0）' : d > 0 ? '（+' + d + '）' : '（−' + (-d) + '）'; }
+  function sgn(n) { return n > 0 ? '+' + n : n < 0 ? '−' + (-n) : '±0'; }
+  function diffText(d) { return '（' + sgn(d) + '）'; }
   function productOf(id) { for (var i = 0; i < products.length; i++) if (products[i].id === id) return products[i]; }
   function locationOf(id) { for (var i = 0; i < locations.length; i++) if (locations[i].id === id) return locations[i]; }
   function rowTotals(p) {
@@ -63,6 +64,23 @@
   }
   // 2面はサーバーが受信の時に決めたもの。修正で入れ替わらないよう画面で計算し直さない
   function twoBadge(p) { return productOf(p).two ? '<span class="iq-2men" aria-label="2面">2面</span>' : ''; }
+
+  /* ── 製造の±：あと＝記録の合計 −（現在の合計 − 最初の記録の時の合計）。記録より前の修正は数えない ── */
+  function memosOf(p) { return D.memos[p] || []; }
+  function memoSum(p) { return memosOf(p).reduce(function (s, m) { return s + (m.voided ? 0 : m.n); }, 0); }
+  function memoBase(p) {
+    var live = memosOf(p).filter(function (m) { return !m.voided; });
+    return live.length ? live[0].base : rowTotals(p).now;
+  }
+  // 現在の合計は未保存の修正込み（−を押した瞬間に減る方が分かりやすい）
+  function remain(p) { return memoSum(p) - (rowTotals(p).now - memoBase(p)); }
+  function adjBadge(p, attr) {
+    if (!memoSum(p)) return '';
+    var r = remain(p);
+    return r === 0 ? '<span class="iq-adj iq-adj--ok"' + (attr || '') + '>調整済み</span>'
+      : '<span class="iq-adj"' + (attr || '') + '>あと ' + sgn(r) + '</span>';
+  }
+  function memoLine(p) { var s = memoSum(p); return s ? ' ・ 製造 ' + sgn(s) + ' ' + adjBadge(p) : ''; }
 
   /* ── 一覧の表（数の修正もここ） ── */
   function renderGrid() {
@@ -85,7 +103,8 @@
       var rc = [];
       if (sel && sel.p === p.id) rc.push('iq-focus');
       if (p.extra) rc.push('iq-extra');
-      var sub = dc ? '<span class="iq-ckcount">✓' + dc + '/' + activeCount + '</span>' : '';
+      // 一覧のメニュー名は <button> なので、あとの印は入れ子のボタンにせず data-memo で拾う
+      var sub = (p.extra ? '' : adjBadge(p.id, ' data-memo="' + p.id + '"')) + (dc ? '<span class="iq-ckcount">✓' + dc + '/' + activeCount + '</span>' : '');
       h += '<tr' + (rc.length ? ' class="' + rc.join(' ') + '"' : '') + '><td class="c-name"><button type="button" class="iq-menu" data-menu="' + p.id + '">' +
         '<span class="iq-mline">' + twoBadge(p.id) + esc(p.name) + (p.extra ? '<span class="badge text-bg-light iq-extra-badge">合計外</span>' : '') + '</span>' +
         (sub ? '<span class="iq-msub">' + sub + '</span>' : '') + '</button></td>' +
@@ -134,14 +153,15 @@
     $('iq-chips').innerHTML = bentos.map(function (x) {
       var dc = doneCount(x.id);
       return '<button type="button" class="iq-chip' + (x.id === p ? ' on' : '') + (dc === activeCount ? ' done' : '') + '" data-chip="' + x.id + '">' +
-        twoBadge(x.id) + esc(x.name) + '<span class="iq-pg">' + dc + '/' + activeCount + '</span></button>';
+        twoBadge(x.id) + esc(x.name) + '<span class="iq-pg">' + dc + '/' + activeCount + '</span>' + adjBadge(x.id) + '</button>';
     }).join('');
     var dc = doneCount(p), t = rowTotals(p), done = dc === activeCount;
     var kh = $('iq-khead');
     kh.classList.toggle('done', done);
     kh.innerHTML = '<span class="iq-kname">' + twoBadge(p) + '<span class="iq-km">' + esc(productOf(p).name) + '</span></span>' +
       '<span class="iq-kp">' + (done ? '消し込み完了' : '消し込み <b>' + dc + '</b>／' + activeCount + '店') + '</span>' +
-      '<span class="iq-kp iq-kp-total">合計 ' + fmt(t.now) + '</span><span class="iq-spacer"></span>' +
+      '<span class="iq-kp iq-kp-total">合計 ' + fmt(t.now) + '</span>' + adjBadge(p, ' data-memo="' + p + '" role="button" tabindex="0"') +
+      '<span class="iq-spacer"></span>' +
       '<button type="button" class="btn btn-outline-secondary iq-h" id="iq-undo"' + (lastAction ? '' : ' disabled') + '>戻す</button>' +
       (idx < bentos.length - 1 ? '<button type="button" class="btn btn-primary iq-h" id="iq-next">次のメニュー</button>' : '');
     function tile(l) {
@@ -180,8 +200,12 @@
   function setDisabled(ids, flag) { ids.forEach(function (id) { $(id).disabled = flag; }); }
   function renderBar() {
     var t = $('iq-target'), n = nDirty(), inp = $('iq-input');
+    var menuSel = sel && !productOf(sel.p).extra;
+    $('iq-memo-open').disabled = !menuSel || (!D.editable && !memosOf(sel.p).length);
     if (!D.editable) {
-      t.innerHTML = '<div class="iq-bar-none">閲覧のみ</div><div class="iq-line2">&nbsp;</div>';
+      t.innerHTML = sel ? '<div><span class="iq-bar-menu">' + esc(productOf(sel.p).name) + '</span><span class="iq-bar-x">×</span><span class="iq-bar-none">閲覧のみ</span></div>' +
+          '<div class="iq-line2">&nbsp;' + (menuSel ? memoLine(sel.p) : '') + '</div>'
+        : '<div class="iq-bar-none">閲覧のみ</div><div class="iq-line2">&nbsp;</div>';
       setDisabled(['iq-minus', 'iq-plus', 'iq-input', 'iq-reset', 'iq-cancel', 'iq-save'], true);
       return;
     }
@@ -190,7 +214,8 @@
       setDisabled(['iq-minus', 'iq-plus', 'iq-input', 'iq-reset'], true); inp.value = '';
     } else {
       var p = productOf(sel.p), r = rowTotals(sel.p), d = r.now - r.plan;
-      var rowLine = '行の合計 ' + fmt(r.now) + '／予定 ' + fmt(r.plan) + ' <span id="iq-row-diff" class="' + (d === 0 ? 'ok' : '') + '">' + diffText(d) + '</span>';
+      var rowLine = '行の合計 ' + fmt(r.now) + '／予定 ' + fmt(r.plan) + ' <span id="iq-row-diff" class="' + (d === 0 ? 'ok' : '') + '">' + diffText(d) + '</span>' +
+        (p.extra ? '' : memoLine(sel.p));
       if (sel.l === null) {
         t.innerHTML = '<div><span class="iq-bar-menu">' + esc(p.name) + '</span><span class="iq-bar-x">×</span><span class="iq-bar-none">店未選択</span></div>' +
           '<div class="iq-line2">' + rowLine + '</div>';
@@ -410,10 +435,13 @@
     $('iq-kview').hidden = m !== 'check';
     render(); fit();
     refreshChecks();
+    refreshMemos();
   }
 
   /* ── 操作 ── */
   $('iq-grid').addEventListener('click', function (e) {
+    var mm = e.target.closest('[data-memo]');
+    if (mm) { sel = { p: +mm.dataset.memo, l: null }; render(); openMemo(); return; }
     var mb = e.target.closest('button[data-menu]');
     if (mb) { sel = { p: +mb.dataset.menu, l: null }; render(); return; }
     var b = e.target.closest('button[data-product]');
@@ -455,6 +483,7 @@
     if (c) { sel = { p: +c.dataset.chip, l: null }; render(); $('iq-tiles').scrollTop = 0; }
   });
   $('iq-khead').addEventListener('click', function (e) {
+    if (e.target.closest('[data-memo]')) { openMemo(); return; }
     if (!e.target.closest('#iq-next')) return;
     var idx = bentos.indexOf(productOf(sel.p));
     sel = { p: bentos[idx + 1].id, l: null };
@@ -538,6 +567,109 @@
     lastAction = null;
     render();
   });
+
+  $('iq-khead').addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-memo]')) { e.preventDefault(); openMemo(); }
+  });
+
+  /* ── 製造の±ダイアログ（記録・取消はその場で保存。数の［保存］とは別） ── */
+  var mmVal = 0, mmBusy = false, mmAsk = null, mmVoidErr = null;
+  function memoPost(body) {
+    return fetch(root.dataset.memoUrl, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+      body: JSON.stringify(body),
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok || !data.ok) { var err = new Error(res.status); err.server = true; throw err; }
+        D.memos = data.memos;
+      });
+    });
+  }
+  // 他の端末の記録は、モード切替とダイアログを開いた時に取り込む（常時の自動更新はしない）
+  function refreshMemos() {
+    return fetch(root.dataset.memoUrl, { credentials: 'same-origin' }).then(function (res) {
+      if (!res.ok) throw new Error(res.status);
+      return res.json();
+    }).then(function (data) {
+      D.memos = data.memos;
+      render();
+      if ($('iq-memo').open) renderMemo();
+    }).catch(function () { /* 取れなければ手元の表示のまま */ });
+  }
+  function openMemo() {
+    if (!sel || productOf(sel.p).extra) return;
+    mmVal = 0; mmAsk = null; mmVoidErr = null;
+    if (D.editable) { $('iq-mm-note').value = ''; $('iq-mm-err').hidden = true; }
+    renderMemo();
+    $('iq-memo').showModal();
+    refreshMemos();
+  }
+  function renderMemo() {
+    var p = sel.p, r = rowTotals(p), s = memoSum(p), adj = s ? r.now - memoBase(p) : 0;
+    // 見出しはメニュー名だけ（スマホで×と重ならないように）。「製造の過不足」は読み上げで伝える
+    $('iq-memo-t').innerHTML = twoBadge(p) + '<span>' + esc(productOf(p).name) + '</span>';
+    $('iq-memo-t').setAttribute('aria-label', '製造の過不足 ' + productOf(p).name);
+    $('iq-mm-sum').innerHTML = (D.editable ? '' : '<span class="badge text-bg-secondary">閲覧のみ</span>') +
+      '<span>製造 <b>' + sgn(s) + '</b></span><span>記録後の修正 <b>' + sgn(adj) + '</b></span>' + adjBadge(p) +
+      '<span class="iq-spacer"></span><span class="iq-muted">合計 ' + fmt(r.now) + '／予定 ' + fmt(r.plan) + '</span>';
+    if (D.editable) {
+      var v = $('iq-mm-val');
+      v.textContent = sgn(mmVal);
+      v.className = 'iq-mm-val' + (mmVal < 0 ? ' minus' : mmVal > 0 ? ' plus' : '');
+      $('iq-mm-minus').disabled = mmBusy || mmVal <= -30;
+      $('iq-mm-plus').disabled = mmBusy || mmVal >= 30;
+      $('iq-mm-save').disabled = mmBusy || mmVal === 0;
+      $('iq-mm-save').innerHTML = mmBusy ? '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>記録中' : '記録';
+    }
+    var list = memosOf(p).slice().reverse();
+    $('iq-mm-list').innerHTML = list.length ? list.map(function (m) {
+      var op = m.voided ? '<span class="iq-mm-voided">取消 ' + esc(m.voided) + '</span>'
+        : !D.editable ? ''
+        : mmVoidErr === m.id ? '<span class="text-danger">通信エラー</span> <button type="button" class="btn btn-outline-secondary iq-mm-op" data-ask="' + m.id + '">取消</button>'
+        : mmAsk === m.id ? '<button type="button" class="btn btn-outline-secondary iq-mm-op" data-back="' + m.id + '">戻す</button> <button type="button" class="btn btn-outline-danger iq-mm-op" data-void="' + m.id + '">取消</button>'
+        : '<button type="button" class="btn btn-outline-secondary iq-mm-op" data-ask="' + m.id + '">取消</button>';
+      return '<tr' + (m.voided ? ' class="void"' : '') + '><td>' + esc(m.at) + '</td><td class="n">' + sgn(m.n) + '</td>' +
+        '<td class="note"><span class="note-t">' + esc(m.note) + '</span></td><td class="by">' + esc(m.by) + '</td><td class="op">' + op + '</td></tr>';
+    }).join('') : '<tr><td class="text-muted">記録なし</td></tr>';
+  }
+  if (D.editable) {
+    $('iq-mm-minus').onclick = function () { mmVal = Math.max(-30, mmVal - 1); renderMemo(); };
+    $('iq-mm-plus').onclick = function () { mmVal = Math.min(30, mmVal + 1); renderMemo(); };
+    $('iq-mm-save').onclick = function () {
+      if (!mmVal || mmBusy) return;
+      // 二重記録を避けるため、失敗しても自動で送り直さない
+      var p = sel.p, n = mmVal;
+      mmBusy = true; $('iq-mm-err').hidden = true; renderMemo();
+      memoPost({ product_id: p, n: n, note: $('iq-mm-note').value.trim(), base: rowTotals(p).now }).then(function () {
+        mmBusy = false;
+        $('iq-memo').close();
+        render();
+        toast(productOf(p).name + ' ' + sgn(n) + ' 記録');
+      }).catch(function (err) {
+        mmBusy = false;
+        $('iq-mm-err').textContent = err.server ? '記録失敗・未記録' : '通信エラー・未記録';
+        $('iq-mm-err').hidden = false;
+        renderMemo();
+      });
+    };
+  }
+  $('iq-mm-list').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.ask) { mmAsk = +b.dataset.ask; mmVoidErr = null; }
+    if (b.dataset.back) mmAsk = null;
+    if (b.dataset.void) {
+      var id = +b.dataset.void;
+      b.disabled = true;
+      memoPost({ void: id }).then(function () { mmAsk = null; render(); renderMemo(); })
+        .catch(function () { mmAsk = null; mmVoidErr = id; renderMemo(); });
+      return;
+    }
+    renderMemo();
+  });
+  $('iq-memo').addEventListener('close', function () { mmAsk = null; mmVoidErr = null; $('iq-memo-open').focus(); });
+  $('iq-memo-open').onclick = openMemo;
 
   // 未保存のまま日付を変えない（保存か取消を先に）
   root.querySelectorAll('.iq-dates a').forEach(function (a) {

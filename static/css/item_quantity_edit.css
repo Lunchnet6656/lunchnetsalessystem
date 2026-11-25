@@ -43,6 +43,10 @@
 .iq-mline, .iq-msub { display: flex; align-items: center; gap: 6px; white-space: nowrap; line-height: 1.2; }
 .iq-ckcount { font-size: 11px; color: var(--ln-color-success); font-weight: 500; }
 /* 2面：黒地・白文字（青＝選択／黄＝予定と違う／緑＝済／赤＝あと と重ならない色） */
+/* あと −n（まだ直す必要がある＝＋も−も赤系）／調整済み（✓済と同じ緑） */
+.iq-adj { flex: none; display: inline-block; padding: 0 6px; border-radius: 9px; border: 1px solid var(--bs-danger-border-subtle); background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); font-size: 11px; font-weight: 700; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.iq-adj--ok { border-color: var(--bs-success-border-subtle); background: var(--ln-color-success-bg); color: var(--ln-color-success); }
+.iq-chip .iq-adj { cursor: inherit; }
 .iq-2men { flex: none; display: inline-block; padding: 1px 5px; border-radius: 4px; background: var(--ln-color-dark); color: var(--ln-color-white); font-size: 11px; font-weight: 700; line-height: 1.4; white-space: nowrap; letter-spacing: .02em; }
 
 td.iq-cell > button { width: var(--iq-cell-w); height: 56px; border: 0; padding: 0; background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; color: inherit; }
@@ -87,6 +91,8 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
 .iq-kname { display: inline-flex; align-items: center; gap: 8px; }
 .iq-km { font-size: 24px; font-weight: 700; color: var(--bs-primary); }
 .iq-khead .iq-2men { font-size: 14px; padding: 2px 7px; }
+.iq-khead .iq-adj { font-size: 15px; padding: 2px 10px; border-radius: 14px; }
+.iq-khead .iq-adj:focus-visible { outline: 3px solid var(--bs-primary-border-subtle); outline-offset: 1px; }
 .iq-khead.done .iq-km { color: var(--ln-color-success); }
 .iq-kp { font-size: 15px; font-variant-numeric: tabular-nums; }
 .iq-kp b { font-size: 20px; }
@@ -125,12 +131,15 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
 /* ── 編集バー（表の下。画面の一番下に来るよう表の高さを JS で合わせる） ── */
 .iq-alert { margin: 6px 0 0; padding: 8px 12px; display: flex; align-items: center; gap: 12px; white-space: nowrap; flex-wrap: wrap; }
 .iq-bar { position: sticky; bottom: 0; z-index: 5; background: var(--ln-color-white); box-shadow: var(--ln-shadow-nav); padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 0 -12px; display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.iq-tgt { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .iq-target { min-width: 0; white-space: nowrap; }
+.iq-memo-btn { height: 44px; padding: 0 12px; font-weight: 700; white-space: nowrap; }
 .iq-bar-menu { font-size: 20px; font-weight: 700; color: var(--bs-primary); }
 .iq-bar-loc { font-size: 16px; font-weight: 700; }
 .iq-bar-x { color: var(--ln-color-text-muted); margin: 0 4px; }
 .iq-bar-none { font-size: 15px; color: var(--ln-color-text-muted); }
 .iq-line2 { font-size: 12px; color: var(--ln-color-text-muted); margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.iq-line2 .iq-adj { cursor: default; }
 #iq-row-diff { font-weight: 700; color: var(--ln-color-danger); }
 #iq-row-diff.ok { color: var(--ln-color-success); }
 .iq-stepper, .iq-act { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
@@ -145,12 +154,46 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
 .iq-toast.warn { background: var(--bs-warning-bg-subtle); color: var(--bs-warning-text-emphasis); border-color: var(--bs-warning-border-subtle); }
 
 .iq-history .table td { white-space: nowrap; }
+
+/* ── 製造の±ダイアログ ── */
+.iq-memo .hp-dialog-head h2 { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 17px; }
+.iq-mm-sum { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; white-space: nowrap; padding: 8px 12px; border-radius: 8px; background: var(--ln-color-surface-muted); font-variant-numeric: tabular-nums; font-size: 14px; }
+.iq-mm-sum b { font-size: 18px; }
+.iq-mm-sum .iq-adj { font-size: 15px; padding: 2px 10px; border-radius: 14px; cursor: default; }
+.iq-mm-in { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 6px; }
+.iq-mm-step { display: flex; align-items: center; gap: 8px; }
+.iq-mm-step .iq-sq { width: 64px; height: 64px; font-size: 30px; }
+.iq-mm-val { width: 96px; height: 64px; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; border: 1px solid var(--ln-color-border); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.iq-mm-val.minus { color: var(--ln-color-danger); }
+.iq-mm-val.plus { color: var(--bs-primary); }
+.iq-mm-note { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.iq-mm-note label { font-size: 13px; color: var(--ln-color-text-muted); }
+.iq-mm-note input { flex: 1 1 auto; min-width: 0; height: 44px; }
+.iq-mm-go { display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+.iq-mm-go .btn-primary { height: 52px; min-width: 120px; font-weight: 700; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.iq-mm-err { font-size: 13px; }
+.iq-mm-hist { margin-top: 14px; }
+.iq-mm-hist h3 { font-size: 13px; color: var(--ln-color-text-muted); margin: 0 0 4px; font-weight: 500; }
+.iq-mm-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.iq-mm-tbl td { padding: 6px 4px; border-bottom: 1px solid var(--ln-color-border); white-space: nowrap; font-size: 14px; vertical-align: middle; height: 56px; }
+.iq-mm-tbl .n { font-weight: 700; font-size: 16px; text-align: right; width: 44px; }
+/* メモは自由記述（最大30字）なので、切らずに折り返して全部見せる */
+.iq-mm-tbl .note { width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.iq-mm-tbl .by { color: var(--ln-color-text-muted); font-size: 12px; }
+.iq-mm-tbl .op { text-align: right; }
+.iq-mm-op { height: 44px; white-space: nowrap; }
+.iq-mm-tbl tr.void td { color: var(--ln-color-text-dim); }
+.iq-mm-tbl tr.void .n, .iq-mm-tbl tr.void .note-t { text-decoration: line-through; }
+.iq-mm-voided { font-size: 12px; color: var(--ln-color-text-muted); }
+@media (max-width: 575px) {
+  .iq-mm-tbl .by { display: none; }
+}
 .iq-history-upload td { text-align: center; font-size: 12px; color: var(--ln-color-text-muted); background: var(--ln-color-surface-muted); }
 
 /* サイドバーの開閉で使える幅が変わるので、画面幅ではなく本文の幅で2段にする */
 .iq-act { margin-left: auto; }
 @container (max-width: 899px) {
-  .iq-bar .iq-target { flex: 1 0 100%; }
+  .iq-bar .iq-tgt { flex: 1 0 100%; }
   .iq-bar .iq-spacer { display: none; }
 }
 @media (max-width: 575px) {
@@ -167,7 +210,7 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
   .iq-sq { width: 48px; height: 52px; }
   .iq-num { width: 60px; height: 52px; }
   .iq-save { min-width: 72px; height: 52px; }
-  .iq-h { padding-left: 8px; padding-right: 8px; }
+  .iq-h, .iq-memo-btn { padding-left: 8px; padding-right: 8px; }
   .iq-rsec { min-width: 96px; }
   .iq-khead { gap: 4px 8px; padding: 8px 10px; }
   .iq-khead .iq-kname { flex: 1 0 100%; }

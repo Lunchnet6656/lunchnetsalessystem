@@ -129,6 +129,7 @@ urlpatterns = [
     path('item_quantity_list/<str:date>/edit/', item_quantity_edit_views.item_quantity_edit, name='item_quantity_edit'),
     path('item_quantity_list/<str:date>/edit/save/', item_quantity_edit_views.item_quantity_edit_save, name='item_quantity_edit_save'),
     path('item_quantity_list/<str:date>/edit/checks/', item_quantity_edit_views.item_quantity_checks, name='item_quantity_checks'),
+    path('item_quantity_list/<str:date>/edit/adjust/', item_quantity_edit_views.item_quantity_adjust, name='item_quantity_adjust'),
     path('item_quantity_list/<str:date>/print/', item_quantity_edit_views.item_quantity_print, name='item_quantity_print'),
     path('item_quantity_list/<str:date>/print.png', item_quantity_edit_views.item_quantity_print_png, name='item_quantity_print_png'),
 

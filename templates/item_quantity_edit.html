@@ -13,7 +13,8 @@
 {% block content %}
 <div class="iq" id="iq"
      data-save-url="{% url 'item_quantity_edit_save' grid_data.date %}"
-     data-checks-url="{% url 'item_quantity_checks' grid_data.date %}">
+     data-checks-url="{% url 'item_quantity_checks' grid_data.date %}"
+     data-memo-url="{% url 'item_quantity_adjust' grid_data.date %}">
   {% csrf_token %}
   <div class="iq-head">
     <h4 class="mb-0">持参数</h4>
@@ -58,7 +59,11 @@
   </div>
 
   <div class="iq-bar" id="iq-bar">
-    <div class="iq-target" id="iq-target"></div>
+    <div class="iq-tgt">
+      <div class="iq-target" id="iq-target"></div>
+      {# メニュー単位の操作なので、店の −／＋ と離してメニュー名の隣に置く #}
+      <button type="button" class="btn btn-outline-secondary iq-memo-btn" id="iq-memo-open" aria-haspopup="dialog" disabled>{% if editable %}±記録{% else %}±履歴{% endif %}</button>
+    </div>
     <div class="iq-stepper">
       <button type="button" class="btn btn-outline-secondary iq-sq" id="iq-minus" aria-label="1減らす">−</button>
       <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control iq-num" id="iq-input" aria-label="持参数" autocomplete="off">
@@ -82,6 +87,39 @@
   <p class="text-muted mt-3">{{ date_label }} の持参数 未受信</p>
   {% endif %}
 </div>
+
+{% if has_data %}
+<dialog id="iq-memo" class="hp-dialog iq-memo" aria-labelledby="iq-memo-t">
+  <div class="hp-dialog-head">
+    <h2 id="iq-memo-t"></h2>
+    <form method="dialog"><button class="hp-close" aria-label="閉じる">×</button></form>
+  </div>
+  <div class="hp-dialog-body">
+    <div class="iq-mm-sum" id="iq-mm-sum"></div>
+    {% if editable %}
+    <div class="iq-mm-in">
+      <div class="iq-mm-step">
+        <button type="button" class="btn btn-outline-secondary iq-sq" id="iq-mm-minus" aria-label="1減らす">−</button>
+        <div class="iq-mm-val" id="iq-mm-val" role="status" aria-label="記録する過不足">±0</div>
+        <button type="button" class="btn btn-outline-secondary iq-sq" id="iq-mm-plus" aria-label="1増やす">＋</button>
+      </div>
+      <div class="iq-mm-note">
+        <label for="iq-mm-note">メモ</label>
+        <input type="text" class="form-control" id="iq-mm-note" maxlength="30" autocomplete="off">
+      </div>
+      <div class="iq-mm-go">
+        <button type="button" class="btn btn-primary" id="iq-mm-save" disabled>記録</button>
+        <span class="iq-mm-err text-danger" id="iq-mm-err" hidden></span>
+      </div>
+    </div>
+    {% endif %}
+    <div class="iq-mm-hist">
+      <h3>履歴</h3>
+      <table class="iq-mm-tbl"><tbody id="iq-mm-list"></tbody></table>
+    </div>
+  </div>
+</dialog>
+{% endif %}
 
 <dialog id="iq-history" class="hp-dialog iq-history" aria-labelledby="iq-history-t">
   <div class="hp-dialog-head">

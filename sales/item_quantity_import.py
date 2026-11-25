@@ -14,8 +14,11 @@ from datetime import date, datetime, timedelta
 import jpholiday
 import openpyxl
 from django.db import transaction
+from django.db.models import Sum
 
-from sales.models import AllocationExtra, AllocationExtraQuantity, Holiday, ItemQuantity, Product, SalesLocation
+from sales.models import (
+    AllocationExtra, AllocationExtraQuantity, Holiday, ItemQuantity, Product, ProductionAdjustment, SalesLocation,
+)
 
 MAX_PRODUCT_ROW = 12  # 2〜12行目＝商品No.1〜11（11=大盛りご飯）
 TEMP_PREFIX = "臨時:"  # 振分表マクロが店舗名変換に無い列に付ける印
@@ -164,7 +167,22 @@ def save_item_quantities(parsed: ParsedItemQuantity) -> int:
             iq.save(update_fields=["quantity", "planned_quantity", "checked_at", "checked_by"])
         _save_extra_quantities(parsed)
         parsed.two_men = rank_two_men(_planned_totals(parsed))
+        _rebase_adjustments(parsed.target_date)
     return len(parsed.entries) + len(parsed.extra_entries)
+
+
+def _rebase_adjustments(d):
+    """製造の±の記録は再送でも残す。再送で修正は消えるので、「あと」の起点を再送の数の合計に置き直す。"""
+    adjustments = ProductionAdjustment.objects.filter(target_date=d, voided_at__isnull=True)
+    if not adjustments.exists():
+        return
+    totals = {}
+    for qs in (ItemQuantity.objects.filter(target_date=d.isoformat()), AllocationExtraQuantity.objects.filter(target_date=d)):
+        for row in qs.values("product_id").annotate(total=Sum("quantity")):
+            totals[row["product_id"]] = totals.get(row["product_id"], 0) + row["total"]
+    for a in adjustments:
+        a.base = totals.get(a.product_id, 0)
+        a.save(update_fields=["base"])
 
 
 def _planned_totals(parsed):

@@ -317,6 +317,33 @@ class ItemQuantityChange(models.Model):
         return f"{self.target_date} {self.sales_location or self.extra} {self.product} {self.before}→{self.after}"
 
 
+class ProductionAdjustment(models.Model):
+    """製造の過不足（±記録）。持参数そのものは変えず、あといくつ振り直すかの目安だけに使う。
+    base＝記録した時のそのメニューの行の合計（未保存の修正込み）。取り消されていない最初の記録の base から
+    後の修正だけを「調整した分」に数える。振分表の再送で、その日の有効な記録の base を再送の予定の合計に置き直す。"""
+    target_date = models.DateField(db_index=True)
+    product = models.ForeignKey(Product, on_delete=models.CASCADE)
+    amount = models.IntegerField()  # −3／+2 など
+    note = models.CharField(max_length=30, blank=True, default="")
+    base = models.IntegerField()
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "製造の過不足"
+        verbose_name_plural = "製造の過不足"
+
+    def __str__(self):
+        return f"{self.target_date} {self.product} {self.amount:+d}{' 取消' if self.voided_at else ''}"
+
+
 class PrintJob(models.Model):
     """持参数の修正の印刷（事務所PCにUSBでつないだレシートプリンターへ）。
     事務所PCの中継プログラムが数秒おきに取りに来て、刷れたら printed_at を付ける。

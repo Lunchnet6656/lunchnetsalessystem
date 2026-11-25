@@ -19,6 +19,7 @@ from sales.iq_print import create_job as create_print_job
 from sales.item_quantity_import import EXTRA_PRODUCT_NO, next_business_day, rank_two_men
 from sales.models import (
     AllocationExtra, AllocationExtraQuantity, AllocationLayout, SalesLocation, DailyReport, ItemQuantity, ItemQuantityChange, ItemQuantityUpload,
+    ProductionAdjustment,
 )
 
 logger = logging.getLogger(__name__)
@@ -223,6 +224,7 @@ def screen(d, today, user):
             _key(pid, lid): {"cur": iq.quantity, "plan": iq.planned_quantity, "ck": iq.checked_at is not None}
             for (pid, lid), iq in day.cells.items()
         },
+        "memos": adjustments(d),
     }
     return {
         "date": d,
@@ -395,3 +397,54 @@ def save_checks(d, user, raw, today):
             iq.save(update_fields=["checked_at", "checked_by"])
             saved += 1
     return saved
+
+
+ADJUST_MAX = 30  # ±記録の1回の数（画面の −／＋ の範囲と同じ）
+NOTE_MAX = 30
+
+
+def adjustments(d):
+    """その日の製造の±の記録。{product_id: [記録（古い順）]}"""
+    memos = {}
+    for a in ProductionAdjustment.objects.filter(target_date=d).select_related("created_by"):
+        memos.setdefault(a.product_id, []).append({
+            "id": a.id, "n": a.amount, "note": a.note, "base": a.base, "by": user_label(a.created_by),
+            "at": _hm(timezone.localtime(a.created_at)),
+            "voided": _hm(timezone.localtime(a.voided_at)) if a.voided_at else None,
+        })
+    return memos
+
+
+def record_adjustment(d, user, raw, today):
+    """±を記録する。None＝受け付けない（閲覧のみの日・おかしな値）。"""
+    if d not in editable_dates(today) or not isinstance(raw, dict):
+        return None
+    try:
+        pid = int(raw["product_id"])
+        n, base, note = raw["n"], raw["base"], raw.get("note") or ""
+    except (KeyError, TypeError, ValueError):
+        return None
+    # bool は int の仲間なので弾く
+    if type(n) is not int or type(base) is not int or not isinstance(note, str):
+        return None
+    note = note.strip()
+    if n == 0 or abs(n) > ADJUST_MAX or base < 0 or len(note) > NOTE_MAX:
+        return None
+    if not any(p.id == pid and p.no != EXTRA_PRODUCT_NO for p in Day(d).products):
+        return None
+    return ProductionAdjustment.objects.create(
+        target_date=d, product_id=pid, amount=n, note=note, base=base, created_by=user)
+
+
+def void_adjustment(d, user, raw, today):
+    """記録を取り消す（消さずに取消の印だけ付ける）。None＝受け付けない。"""
+    if d not in editable_dates(today) or not isinstance(raw, dict):
+        return None
+    try:
+        a = ProductionAdjustment.objects.get(target_date=d, pk=int(raw["void"]))
+    except (KeyError, TypeError, ValueError, ProductionAdjustment.DoesNotExist):
+        return None
+    if a.voided_at is None:
+        a.voided_at, a.voided_by = timezone.now(), user
+        a.save(update_fields=["voided_at", "voided_by"])
+    return a
