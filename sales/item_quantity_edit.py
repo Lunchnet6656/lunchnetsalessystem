@@ -423,16 +423,21 @@ def record_adjustment(d, user, raw, today):
         return None
     try:
         pid = int(raw["product_id"])
-        n, base, note = raw["n"], raw["base"], raw.get("note") or ""
+        n, pending, note = raw["n"], raw.get("pending", 0), raw.get("note") or ""
     except (KeyError, TypeError, ValueError):
         return None
     # bool は int の仲間なので弾く
-    if type(n) is not int or type(base) is not int or not isinstance(note, str):
+    if type(n) is not int or type(pending) is not int or not isinstance(note, str):
         return None
     note = note.strip()
-    if n == 0 or abs(n) > ADJUST_MAX or base < 0 or len(note) > NOTE_MAX:
+    if n == 0 or abs(n) > ADJUST_MAX or len(note) > NOTE_MAX:
         return None
-    if not any(p.id == pid and p.no != EXTRA_PRODUCT_NO for p in Day(d).products):
+    day = Day(d)
+    if not any(p.id == pid and p.no != EXTRA_PRODUCT_NO for p in day.products):
+        return None
+    # 起点＝保存済みの行の合計＋その画面の未保存の差。画面の合計をそのまま使うと、他の端末の保存を知らない画面でずれる
+    base = sum(iq.quantity for (p, _), iq in day.cells.items() if p == pid) + pending
+    if base < 0:
         return None
     return ProductionAdjustment.objects.create(
         target_date=d, product_id=pid, amount=n, note=note, base=base, created_by=user)

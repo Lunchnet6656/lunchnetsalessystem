@@ -87,7 +87,9 @@ def item_quantity_adjust(request, date):
         act = iqe.void_adjustment if isinstance(body, dict) and "void" in body else iqe.record_adjustment
         if act(d, request.user, body, timezone.localdate()) is None:
             return JsonResponse({"ok": False}, status=400)
-    return JsonResponse({"ok": True, "memos": iqe.adjustments(d)})
+    # 画面は受信IDが違えば再送ありとして読み直しを促す（起点は再送の数・マスは古いまま、を混ぜない）
+    upload = iqe.latest_upload(d)
+    return JsonResponse({"ok": True, "memos": iqe.adjustments(d), "uploadId": upload.id if upload else None})
 
 
 @menu_permission_required("can_view_item_quantity")

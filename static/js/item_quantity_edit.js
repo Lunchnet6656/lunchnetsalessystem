@@ -88,7 +88,17 @@
     return '<span class="iq-big' + (over ? ' iq-big--over' : '') + '"' + (over ? ' title="大盛りが持参数より多い"' : '') + '>(大' + b + ')</span>';
   }
   function bigLabel(p, l) { var b = cell(p, l).big; return b ? ' 大盛り' + b : ''; }
-  function memoLine(p) { var s = memoSum(p); return s ? ' ・ 製造 ' + sgn(s) + ' ' + adjBadge(p) : ''; }
+  // スマホ幅では「製造 −n」を省いて印だけ（バーの2行目が［±記録］に重ならないように）
+  function memoLine(p, lead) {
+    var s = memoSum(p);
+    return s ? (lead ? ' ・ ' : '') + '<span class="iq-mfull">製造 ' + sgn(s) + ' </span>' + adjBadge(p) : '';
+  }
+  // その行の未保存の差。起点はサーバーが「保存済みの合計＋この差」で出す（他の端末の保存をこの画面が知らなくてもずれない）
+  function rowPending(p) {
+    var d = 0;
+    Object.keys(dirty).forEach(function (k) { var ids = k.split(':'); if (+ids[0] === p) d += dirty[k] - cell(p, ids[1]).cur; });
+    return d;
+  }
 
   /* ── 一覧の表（数の修正もここ） ── */
   function renderGrid() {
@@ -211,10 +221,14 @@
   function renderBar() {
     var t = $('iq-target'), n = nDirty(), inp = $('iq-input');
     var menuSel = sel && !productOf(sel.p).extra;
-    $('iq-memo-open').disabled = !menuSel || (!D.editable && !memosOf(sel.p).length);
+    var mb = $('iq-memo-open'), hold = D.editable && nDirty() > 0;
+    mb.disabled = !menuSel || (!D.editable && !memosOf(sel.p).length);
+    // 未保存の修正があるあいだは記録させない。押せない理由をトーストで出すため disabled にはせず見た目と aria だけ
+    mb.classList.toggle('iq-memo-btn--hold', hold);
+    if (hold) mb.setAttribute('aria-disabled', 'true'); else mb.removeAttribute('aria-disabled');
     if (!D.editable) {
       t.innerHTML = sel ? '<div><span class="iq-bar-menu">' + esc(productOf(sel.p).name) + '</span><span class="iq-bar-x">×</span><span class="iq-bar-none">閲覧のみ</span></div>' +
-          '<div class="iq-line2">&nbsp;' + (menuSel ? memoLine(sel.p) : '') + '</div>'
+          '<div class="iq-line2">' + ((menuSel && memoLine(sel.p, false)) || '&nbsp;') + '</div>'
         : '<div class="iq-bar-none">閲覧のみ</div><div class="iq-line2">&nbsp;</div>';
       setDisabled(['iq-minus', 'iq-plus', 'iq-input', 'iq-reset', 'iq-cancel', 'iq-save'], true);
       return;
@@ -224,8 +238,8 @@
       setDisabled(['iq-minus', 'iq-plus', 'iq-input', 'iq-reset'], true); inp.value = '';
     } else {
       var p = productOf(sel.p), r = rowTotals(sel.p), d = r.now - r.plan;
-      var rowLine = '行の合計 ' + fmt(r.now) + '／予定 ' + fmt(r.plan) + ' <span id="iq-row-diff" class="' + (d === 0 ? 'ok' : '') + '">' + diffText(d) + '</span>' +
-        (p.extra ? '' : memoLine(sel.p));
+      var rowLine = '<span class="iq-l2-plan">行の</span>合計 ' + fmt(r.now) + '／予定 ' + fmt(r.plan) + ' <span id="iq-row-diff" class="' + (d === 0 ? 'ok' : '') + '">' + diffText(d) + '</span>' +
+        (p.extra ? '' : memoLine(sel.p, true));
       if (sel.l === null) {
         t.innerHTML = '<div><span class="iq-bar-menu">' + esc(p.name) + '</span><span class="iq-bar-x">×</span><span class="iq-bar-none">店未選択</span></div>' +
           '<div class="iq-line2">' + rowLine + '</div>';
@@ -234,7 +248,7 @@
         var l = locationOf(sel.l), v = val(sel.p, sel.l), c = cell(sel.p, sel.l);
         var bigPart = !c.big ? '' : c.big > v ? '<span class="text-danger">大' + c.big + ' &gt; 持参数 ' + v + '</span> ・ ' : '大' + c.big + ' ・ ';
         var line2 = l.submitted ? '<span class="text-danger">日計表提出済み・日計表には反映なし</span>'
-          : '予定 ' + c.plan + ' ・ ' + bigPart + rowLine;
+          : '<span class="iq-l2-plan">予定 ' + c.plan + ' ・ </span>' + bigPart + rowLine;
         t.innerHTML = '<div><span class="iq-bar-menu">' + esc(p.name) + '</span><span class="iq-bar-x">×</span><span class="iq-bar-loc">' + esc(l.name) + '</span></div>' +
           '<div class="iq-line2">' + line2 + '</div>';
         $('iq-minus').disabled = saving || v <= 0;
@@ -595,9 +609,19 @@
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok || !data.ok) { var err = new Error(res.status); err.server = true; throw err; }
-        D.memos = data.memos;
+        takeMemos(data);
       });
     });
+  }
+  // 再送のあと記録の起点は新しい数になるが、この画面のマスは古いまま。混ぜると「あと」を誤るので取り込まず読み直しを促す
+  function takeMemos(data) {
+    if (data.uploadId !== D.uploadId) {
+      var n = nDirty();
+      showAlert('warning', '振分表から再受信あり' + (n ? '・未保存 ' + n + '件は取りやめ' : ''), '再読み込み', function () { dirty = {}; reload(); });
+      return false;
+    }
+    D.memos = data.memos;
+    return true;
   }
   // 他の端末の記録は、モード切替とダイアログを開いた時に取り込む（常時の自動更新はしない）
   function refreshMemos() {
@@ -605,13 +629,14 @@
       if (!res.ok) throw new Error(res.status);
       return res.json();
     }).then(function (data) {
-      D.memos = data.memos;
+      if (!takeMemos(data)) return;
       render();
       if ($('iq-memo').open) renderMemo();
     }).catch(function () { /* 取れなければ手元の表示のまま */ });
   }
   function openMemo() {
     if (!sel || productOf(sel.p).extra) return;
+    if (D.editable && nDirty()) { toast('未保存の修正あり・保存か取消', true); return; }
     mmVal = 0; mmAsk = null; mmVoidErr = null;
     if (D.editable) { $('iq-mm-note').value = ''; $('iq-mm-err').hidden = true; }
     renderMemo();
@@ -654,7 +679,7 @@
       // 二重記録を避けるため、失敗しても自動で送り直さない
       var p = sel.p, n = mmVal;
       mmBusy = true; $('iq-mm-err').hidden = true; renderMemo();
-      memoPost({ product_id: p, n: n, note: $('iq-mm-note').value.trim(), base: rowTotals(p).now }).then(function () {
+      memoPost({ product_id: p, n: n, note: $('iq-mm-note').value.trim(), pending: rowPending(p) }).then(function () {
         mmBusy = false;
         $('iq-memo').close();
         render();

@@ -128,8 +128,9 @@ class AdjustmentTest(_Base):
         return self.client.post(reverse("item_quantity_adjust", args=[d.isoformat()]),
                                 json.dumps(body), content_type="application/json")
 
-    def record(self, n, base, note="", product=None, d=TODAY):
-        return self.adjust({"product_id": (product or self.yan).id, "n": n, "note": note, "base": base}, d=d)
+    def record(self, n, pending=0, note="", product=None, d=TODAY):
+        """pending＝画面のその行の未保存の差。起点はサーバーが保存済みの合計から出す。"""
+        return self.adjust({"product_id": (product or self.yan).id, "n": n, "note": note, "pending": pending}, d=d)
 
     @staticmethod
     def remain(memos, now):
@@ -144,9 +145,9 @@ class AdjustmentTest(_Base):
 
     # 6・7 記録はその場で保存。記録者・時刻・起点が残り、足し算される
     def test_record_saved_with_user_and_time(self, _):
-        res = self.record(-2, 17, note="揚げ不足")
+        res = self.record(-2, note="揚げ不足")
         self.assertEqual(res.status_code, 200)
-        self.record(-1, 17)
+        self.record(-1)
         memos = self.grid()["memos"][self.yan.id]
         self.assertEqual([(m["n"], m["note"], m["base"], m["by"]) for m in memos],
                          [(-2, "揚げ不足", 17, "振分 担当"), (-1, "", 17, "振分 担当")])
@@ -156,7 +157,7 @@ class AdjustmentTest(_Base):
     # 6 記録より前の修正は「あと」に入らず、記録の後に減らした分だけ減る。0で調整済み
     def test_remain_counts_only_edits_after_record(self, _):
         self.save([(self.yan, self.shinkiba, 8, 9)])  # 記録前の修正（店の都合）
-        self.record(-3, self.row_total(self.yan))     # 起点16
+        self.record(-3)     # 起点16
         memos = lambda: self.grid()["memos"][self.yan.id]
         self.assertEqual(self.remain(memos(), self.row_total(self.yan)), -3)
         self.save([(self.yan, self.shinkiba, 7, 8)])
@@ -164,11 +165,27 @@ class AdjustmentTest(_Base):
         self.save([(self.yan, self.shinkawa, 6, 8)])
         self.assertEqual(self.remain(memos(), self.row_total(self.yan)), 0)
 
+    # 起点はサーバーが「保存済みの合計＋画面の未保存の差」で出す。画面の合計は信じない
+    def test_base_from_saved_total_plus_pending(self, _):
+        self.assertEqual(self.record(-2, pending=-2).json()["memos"][str(self.yan.id)][0]["base"], 15)
+        # 他の端末が先に −1 を保存（この画面は知らない）→ 未保存の差だけ送っても起点は保存済みの16から
+        self.save([(self.yan, self.shinkiba, 8, 9)])
+        self.assertEqual(self.record(-1, pending=0).json()["memos"][str(self.yan.id)][1]["base"], 16)
+        self.assertEqual(self.record(-1, pending=-1).json()["memos"][str(self.yan.id)][2]["base"], 15)
+
+    # 返事に最新の受信IDを付ける（画面は違えば再送ありとして読み直しを促す）
+    def test_response_has_latest_upload_id(self, _):
+        url = reverse("item_quantity_adjust", args=[TODAY.isoformat()])
+        self.assertEqual(self.client.get(url).json()["uploadId"], self.upload.id)
+        again = self.receive()
+        self.assertEqual(self.client.get(url).json()["uploadId"], again.id)
+        self.assertEqual(self.record(-1).json()["uploadId"], again.id)
+
     # 7 取消は消さずに印を付ける。合計から外れ、最初の記録を取り消すと次の記録の起点を使う
     def test_void_keeps_row(self, _):
-        first = self.record(-2, 17).json()["memos"][str(self.yan.id)][0]["id"]
+        first = self.record(-2).json()["memos"][str(self.yan.id)][0]["id"]
         self.save([(self.yan, self.shinkiba, 8, 9)])
-        self.record(-1, 16)
+        self.record(-1)
         res = self.adjust({"void": first})
         self.assertEqual(res.status_code, 200)
         memos = res.json()["memos"][str(self.yan.id)]
@@ -182,7 +199,7 @@ class AdjustmentTest(_Base):
 
     # 再送しても記録は残り、起点は再送の数の合計に置き直す
     def test_resend_keeps_records_and_rebases(self, _):
-        self.record(-3, 17)
+        self.record(-3)
         self.save([(self.yan, self.shinkiba, 8, 9)])
         self.receive(base={**self.base, (self.yan, self.shinkiba): 12})  # 12+8=20
         memos = self.grid()["memos"][self.yan.id]
@@ -193,7 +210,7 @@ class AdjustmentTest(_Base):
     def test_past_day_read_only(self, _):
         self.receive(d=PAST)
         a = ProductionAdjustment.objects.create(target_date=PAST, product=self.yan, amount=-1, base=17, created_by=self.user)
-        self.assertEqual(self.record(-1, 17, d=PAST).status_code, 403)
+        self.assertEqual(self.record(-1, d=PAST).status_code, 403)
         self.assertEqual(self.adjust({"void": a.id}, d=PAST).status_code, 403)
         page = self.client.get(reverse("item_quantity_edit", args=[PAST.isoformat()]))
         self.assertContains(page, "±履歴")
@@ -203,36 +220,37 @@ class AdjustmentTest(_Base):
 
     def test_tomorrow_editable(self, _):
         self.receive(d=TOMORROW)
-        self.assertEqual(self.record(2, 17, d=TOMORROW).status_code, 200)
+        self.assertEqual(self.record(2, d=TOMORROW).status_code, 200)
         page = self.client.get(reverse("item_quantity_edit", args=[TODAY.isoformat()]))
         self.assertContains(page, "±記録")
         self.assertContains(page, 'id="iq-mm-save"')
 
     def test_bad_values_rejected(self, _):
         for body in (
-            {"product_id": self.yan.id, "n": 0, "base": 17},
-            {"product_id": self.yan.id, "n": 31, "base": 17},
-            {"product_id": self.yan.id, "n": "-1", "base": 17},
-            {"product_id": self.yan.id, "n": True, "base": 17},
-            {"product_id": self.yan.id, "n": -1, "base": -1},
-            {"product_id": self.yan.id, "n": -1, "base": 17, "note": "あ" * 31},
-            {"product_id": self.omori.id, "n": -1, "base": 60},  # No.11は対象外
-            {"product_id": 99999, "n": -1, "base": 17},
+            {"product_id": self.yan.id, "n": 0, "pending": 0},
+            {"product_id": self.yan.id, "n": 31, "pending": 0},
+            {"product_id": self.yan.id, "n": "-1", "pending": 0},
+            {"product_id": self.yan.id, "n": True, "pending": 0},
+            {"product_id": self.yan.id, "n": -1, "pending": -18},  # 起点が0未満
+            {"product_id": self.yan.id, "n": -1, "pending": "1"},
+            {"product_id": self.yan.id, "n": -1, "pending": 0, "note": "あ" * 31},
+            {"product_id": self.omori.id, "n": -1, "pending": 0},  # No.11は対象外
+            {"product_id": 99999, "n": -1, "pending": 0},
             {"void": 99999},
             ["x"],
         ):
             self.assertEqual(self.adjust(body).status_code, 400, body)
-        self.assertEqual(self.adjust({"product_id": self.yan.id, "n": -30, "base": 17, "note": "あ" * 30}).status_code, 200)
+        self.assertEqual(self.adjust({"product_id": self.yan.id, "n": -30, "pending": 0, "note": "あ" * 30}).status_code, 200)
 
     def test_void_other_day_rejected(self, _):
         self.receive(d=TOMORROW)
-        mid = self.record(-1, 17, d=TOMORROW).json()["memos"][str(self.yan.id)][0]["id"]
+        mid = self.record(-1, d=TOMORROW).json()["memos"][str(self.yan.id)][0]["id"]
         self.assertEqual(self.adjust({"void": mid}).status_code, 400)
 
     def test_without_permission(self, _):
         UserMenuPermission.objects.filter(user=self.user).update(can_view_item_quantity=False)
         self.user._state.fields_cache.pop("menu_permission", None)
-        self.assertEqual(self.record(-1, 17).status_code, 403)
+        self.assertEqual(self.record(-1).status_code, 403)
         self.assertEqual(self.client.get(reverse("item_quantity_adjust", args=[TODAY.isoformat()])).status_code, 403)
 
     def test_memo_button_in_page(self, _):
@@ -240,6 +258,7 @@ class AdjustmentTest(_Base):
         self.assertContains(page, 'id="iq-memo-open"')
         self.assertContains(page, 'id="iq-memo"')
         self.assertContains(page, "/edit/adjust/")
+        self.assertContains(page, "未保存の修正があるあいだは記録不可")
 
 
 @override_settings(ITEM_QUANTITY_API_TOKEN="test-token-209")
