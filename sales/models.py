@@ -255,6 +255,8 @@ class ItemQuantity(models.Model):
     quantity = models.IntegerField()  # 現在の数（振分の現場で直した後）。日計表・分析はこちらを使う
     # 振分表から届いた数。アプリでの修正では変えず、再送で上書きする
     planned_quantity = models.IntegerField(default=0)
+    # うち大盛り（チャーハン等の一体型。振分表のメニューの1段下の「大2」）。表示だけで、再送で上書きする
+    big_quantity = models.IntegerField(default=0)
     # 消し込み（振り分けた印）。振分表の再送で数が変わったら外す
     checked_at = models.DateTimeField(null=True, blank=True)
     checked_by = models.ForeignKey(
@@ -282,6 +284,7 @@ class AllocationExtraQuantity(models.Model):
     extra = models.ForeignKey(AllocationExtra, on_delete=models.CASCADE, related_name="quantities")
     quantity = models.IntegerField()
     planned_quantity = models.IntegerField(default=0)
+    big_quantity = models.IntegerField(default=0)
     checked_at = models.DateTimeField(null=True, blank=True)
     checked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",

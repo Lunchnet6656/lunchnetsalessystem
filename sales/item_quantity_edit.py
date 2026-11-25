@@ -221,7 +221,9 @@ def screen(d, today, user):
             for c in day.columns
         ],
         "cells": {
-            _key(pid, lid): {"cur": iq.quantity, "plan": iq.planned_quantity, "ck": iq.checked_at is not None}
+            # 大盛り（内数）は0なら持たせない
+            _key(pid, lid): {"cur": iq.quantity, "plan": iq.planned_quantity, "ck": iq.checked_at is not None,
+                             **({"big": iq.big_quantity} if iq.big_quantity else {})}
             for (pid, lid), iq in day.cells.items()
         },
         "memos": adjustments(d),

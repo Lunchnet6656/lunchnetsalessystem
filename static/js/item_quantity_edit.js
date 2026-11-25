@@ -80,6 +80,14 @@
     return r === 0 ? '<span class="iq-adj iq-adj--ok"' + (attr || '') + '>調整済み</span>'
       : '<span class="iq-adj"' + (attr || '') + '>あと ' + sgn(r) + '</span>';
   }
+  // (大2)：持参数のうち大盛り。修正画面では直さないので、未保存込みの数より多ければ赤枠で知らせる
+  function bigHtml(p, l, v) {
+    var b = cell(p, l).big;
+    if (!b || offIds[l]) return '';
+    var over = b > v;
+    return '<span class="iq-big' + (over ? ' iq-big--over' : '') + '"' + (over ? ' title="大盛りが持参数より多い"' : '') + '>(大' + b + ')</span>';
+  }
+  function bigLabel(p, l) { var b = cell(p, l).big; return b ? ' 大盛り' + b : ''; }
   function memoLine(p) { var s = memoSum(p); return s ? ' ・ 製造 ' + sgn(s) + ' ' + adjBadge(p) : ''; }
 
   /* ── 一覧の表（数の修正もここ） ── */
@@ -121,8 +129,8 @@
         if (k in dirty) cls.push('iq-cell--dirty');
         if (sel && sel.p === p.id && sel.l === l.id) cls.push('iq-cell--selected');
         h += '<td class="' + cls.join(' ') + '"><button type="button" data-product="' + p.id + '" data-location="' + l.id +
-          '" data-plan="' + c.plan + '" data-current="' + v + '" aria-label="' + esc(p.name + ' ' + l.name + ' 現在' + v + ' 予定' + c.plan) + '">' +
-          (!p.extra && isDone(p.id, l.id) ? '<span class="iq-tick" aria-hidden="true">✓</span>' : '') + '<span class="iq-n">' + v + '</span>' +
+          '" data-plan="' + c.plan + '" data-current="' + v + '" aria-label="' + esc(p.name + ' ' + l.name + ' 現在' + v + bigLabel(p.id, l.id) + ' 予定' + c.plan) + '">' +
+          (!p.extra && isDone(p.id, l.id) ? '<span class="iq-tick" aria-hidden="true">✓</span>' : '') + '<span class="iq-n">' + v + '</span>' + bigHtml(p.id, l.id, v) +
           (v !== c.plan ? '<span class="iq-plan">予定' + c.plan + '</span>' : '') + '</button></td>';
       });
       h += '</tr>';
@@ -139,7 +147,7 @@
     $('iq-grid').innerHTML = h;
     // 合計の列はメニュー名の列の右に固定する。名前＋2面の実際の幅に合わせないと重なる
     var nameW = 0;
-    $('iq-grid').querySelectorAll('tbody .c-name').forEach(function (td) { nameW = Math.max(nameW, td.offsetWidth); });
+    $('iq-grid').querySelectorAll('tbody .c-name').forEach(function (td) { nameW = Math.max(nameW, Math.ceil(td.getBoundingClientRect().width)); });
     if (nameW) root.style.setProperty('--iq-name-w', nameW + 'px');
     box.scrollLeft = sx; box.scrollTop = sy;
     $('iq-sum-now').textContent = fmt(gNow);
@@ -166,6 +174,8 @@
       (idx < bentos.length - 1 ? '<button type="button" class="btn btn-primary iq-h" id="iq-next">次のメニュー</button>' : '');
     function tile(l) {
       var c = cell(p, l.id), v = val(p, l.id), k = key(p, l.id), cls = ['iq-tile'];
+      // タイルの高さを守るため、(大2) と予定は数字の下の1行に横並び
+      var sub = l.off ? '' : bigHtml(p, l.id, v) + (v !== c.plan ? '<span class="iq-tp">予定' + c.plan + '</span>' : '');
       if (l.off) cls.push('iq-tile--off');
       else if (l.skip) cls.push('iq-tile--skip');
       if (v === 0) cls.push('iq-tile--zero');
@@ -174,9 +184,9 @@
       if (isDone(p, l.id)) cls.push('iq-tile--done');
       if (sel.l === l.id) cls.push('iq-tile--selected');
       return '<div class="' + cls.join(' ') + '" data-l="' + l.id + '" role="button" tabindex="' + (l.off || l.skip || isZeroDone(p, l.id) ? -1 : 0) +
-        '" aria-pressed="' + isDone(p, l.id) + '" aria-label="' + esc(l.name + ' ' + (l.off ? '中止' : v) + (l.skip && !l.off ? ' 消し込み不要' : '')) + '">' +
+        '" aria-pressed="' + isDone(p, l.id) + '" aria-label="' + esc(l.name + ' ' + (l.off ? '中止' : v + bigLabel(p, l.id)) + (l.skip && !l.off ? ' 消し込み不要' : '')) + '">' +
         '<span class="iq-tl">' + esc(l.name) + '</span><span class="iq-tn">' + (l.off ? '中止' : v) + '</span>' +
-        (v !== c.plan && !l.off ? '<span class="iq-tp">予定' + c.plan + '</span>' : '') +
+        (sub ? '<span class="iq-tsub">' + sub + '</span>' : '') +
         (l.skip && !l.off ? '<span class="iq-tskip">✓不要</span>' : '') +
         (unsent[k] ? '<span class="iq-unsent">未送信</span>' : '') + '</div>';
     }
@@ -222,8 +232,9 @@
         setDisabled(['iq-minus', 'iq-plus', 'iq-input', 'iq-reset'], true); inp.value = '';
       } else {
         var l = locationOf(sel.l), v = val(sel.p, sel.l), c = cell(sel.p, sel.l);
+        var bigPart = !c.big ? '' : c.big > v ? '<span class="text-danger">大' + c.big + ' &gt; 持参数 ' + v + '</span> ・ ' : '大' + c.big + ' ・ ';
         var line2 = l.submitted ? '<span class="text-danger">日計表提出済み・日計表には反映なし</span>'
-          : '予定 ' + c.plan + ' ・ ' + rowLine;
+          : '予定 ' + c.plan + ' ・ ' + bigPart + rowLine;
         t.innerHTML = '<div><span class="iq-bar-menu">' + esc(p.name) + '</span><span class="iq-bar-x">×</span><span class="iq-bar-loc">' + esc(l.name) + '</span></div>' +
           '<div class="iq-line2">' + line2 + '</div>';
         $('iq-minus').disabled = saving || v <= 0;
@@ -420,7 +431,9 @@
     var box = $('iq-tiles');
     if (!box.clientHeight) return;
     var h = Math.floor((box.clientHeight - 24 - 66 - 8 * (longest - 1)) / longest);
-    box.style.setProperty('--iq-tile-h', Math.max(56, Math.min(84, h)) + 'px');
+    // 大盛りがあるメニューは数字の下に1行増えるので、タイルを低くしすぎない
+    var hasBig = sel && locations.some(function (l) { return cell(sel.p, l.id).big; });
+    box.style.setProperty('--iq-tile-h', Math.max(hasBig ? 68 : 56, Math.min(84, h)) + 'px');
   }
   window.addEventListener('resize', fit);
 

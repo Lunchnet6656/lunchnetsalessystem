@@ -4,13 +4,15 @@ import json
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from sales.item_quantity_import import ParsedItemQuantity, TempColumn, save_item_quantities
 from sales.models import (
-    AllocationExtra, ItemQuantityUpload, Product, ProductionAdjustment, SalesLocation, UserMenuPermission,
+    AllocationExtra, ItemQuantity, ItemQuantityUpload, PrintJob, Product, ProductionAdjustment, SalesLocation,
+    UserMenuPermission,
 )
+from sales.test_item_quantity_api import XLSX, build_xlsx
 from sales.permissions_testing import grant
 
 TODAY = datetime.date(2026, 11, 26)     # 木曜
@@ -238,3 +240,85 @@ class AdjustmentTest(_Base):
         self.assertContains(page, 'id="iq-memo-open"')
         self.assertContains(page, 'id="iq-memo"')
         self.assertContains(page, "/edit/adjust/")
+
+
+@override_settings(ITEM_QUANTITY_API_TOKEN="test-token-209")
+@mock.patch("django.utils.timezone.localdate", return_value=TODAY)
+class BigQuantityTest(_Base):
+    """大盛り（振分表マクロ第7版：メニューの1段下の行を「10大」で送る）。"""
+
+    def post(self, rows, headers=("新木場", "新川", "なだや", "臨時:学園1")):
+        body = build_xlsx(target_date=TODAY, headers=headers, rows=rows, week=WEEK)
+        with mock.patch("sales.api_views.call_command"):
+            return self.client.post(reverse("api_item_quantity"), data=body, content_type=XLSX,
+                                    HTTP_AUTHORIZATION="Bearer test-token-209")
+
+    V7 = [
+        [1, 10, 10, 0, 0], [2, 8, 7, 4, ""], [8, 9, 8, 0, 3],
+        [10, 2, 3, 1, 2], ["10大", "大2", "", "大1", "大２"],
+        [11, 30, 30, 0, 0],
+    ]
+
+    def big(self, product, d=TODAY):
+        cells = self.grid(d)["cells"]
+        return {k.split(":")[1]: c.get("big", 0) for k, c in cells.items() if k.startswith(f"{product.id}:")}
+
+    # 4 1段下に「大2」があるマスだけ大盛り。空・「大」なしは0（cells に big が無い）
+    def test_v7_big_rows(self, _):
+        res = self.post(self.V7)
+        self.assertEqual(res.status_code, 200, res.content.decode())
+        temp = AllocationExtra.objects.get(name="学園1", temp_date=TODAY)
+        self.assertEqual(self.big(self.pilaf), {
+            f"L{self.shinkiba.id}": 2, f"L{self.shinkawa.id}": 0, f"X{self.nadaya.id}": 1, f"X{temp.id}": 2})
+        self.assertNotIn("big", self.grid()["cells"][f"{self.yan.id}:L{self.shinkiba.id}"])
+        # 大盛りの行は持参数の行として数えない
+        iq = ItemQuantity.objects.get(target_date=TODAY.isoformat(), product=self.pilaf, sales_location=self.shinkiba)
+        self.assertEqual((iq.quantity, iq.big_quantity), (2, 2))
+
+    # 5 第6版（大盛りの行なし）も今までどおり受ける。大盛りは0で上書き
+    def test_v6_without_big_rows(self, _):
+        self.post(self.V7)
+        rows = [r for r in self.V7 if r[0] != "10大"]
+        res = self.post(rows)
+        self.assertEqual(res.status_code, 200, res.content.decode())
+        self.assertEqual(set(self.big(self.pilaf).values()), {0})
+
+    # 再送で上書き
+    def test_resend_overwrites_big(self, _):
+        self.post(self.V7)
+        rows = [r if r[0] != "10大" else ["10大", "大1", "大3", "", ""] for r in self.V7]
+        self.post(rows)
+        self.assertEqual(self.big(self.pilaf)[f"L{self.shinkiba.id}"], 1)
+        self.assertEqual(self.big(self.pilaf)[f"L{self.shinkawa.id}"], 3)
+        self.assertEqual(self.big(self.pilaf)[f"X{self.nadaya.id}"], 0)
+
+    # 大盛りが持参数より多くても止めない（画面で赤枠）
+    def test_big_over_quantity_accepted(self, _):
+        rows = [r if r[0] != "10大" else ["10大", "大9", "", "", ""] for r in self.V7]
+        self.assertEqual(self.post(rows).status_code, 200)
+        self.assertEqual(self.big(self.pilaf)[f"L{self.shinkiba.id}"], 9)
+
+    # アプリでの修正では大盛りは変わらない
+    def test_edit_keeps_big(self, _):
+        self.post(self.V7)
+        self.assertEqual(self.save([(self.pilaf, self.shinkiba, 1, 2)]).status_code, 200)
+        self.assertEqual(self.big(self.pilaf)[f"L{self.shinkiba.id}"], 2)
+
+    def test_unknown_big_row_menu_rejected(self, _):
+        rows = self.V7 + [["9大", "大1", "", "", ""]]
+        res = self.post(rows)
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("No.9（大盛り）", res.content.decode())
+
+    # 1 振分表マクロからの受信でも2面が受信記録に残る（臨時の列は数えない：ヤン17+3＝20でもカキ20・豚19）
+    def test_api_stores_two_men(self, _):
+        self.post(self.V7)
+        up = ItemQuantityUpload.objects.filter(target_date=TODAY, ok=True).first()
+        self.assertEqual(sorted(up.two_men), sorted([self.kaki.id, self.buta.id]))
+
+    # 印刷内容（#208）には大盛り・2面を出さない
+    def test_print_has_no_big_or_two_men(self, _):
+        self.post(self.V7)
+        self.save([(self.pilaf, self.shinkiba, 1, 2)])
+        lines = PrintJob.objects.get().lines
+        self.assertEqual(lines, [{"location": "新木場", "product": "アジアンピラフ", "before": 2, "after": 1}])

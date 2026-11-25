@@ -2,6 +2,7 @@ Attribute VB_Name = "LssAutoSend"
 '振分表の持参数をLSS（salesアプリ）へ送る。最終決定のあとに[確定送信]ボタンを1回だけ押す。
 '仮の数字は送らない（保存では送らない）。押し忘れは19:30にアプリからLINEで知らせる。
 '送れたら振分表をB4で印刷するか聞く（送れなかったときは印刷しない＝紙とアプリの数字を必ず一致させる）。
+'第7版（2026-11-25）：メニューの1段下の行に「大2」等（一体型の大盛り）があれば、「No.大」の行で一緒に送る。
 Option Explicit
 
 Private Const API_URL As String = "https://www.lunchnetsalessystem.com/api/item-quantity/"
@@ -245,6 +246,19 @@ Private Function 送信ファイル作成(ws As Worksheet, ByVal targetDate As Date) As 
             outCol = outCol + 1
         Next c
         outRow = outRow + 1
+        '一体型（チャーハン等）は1段下の行に店ごとの大盛り（大2）が書いてある。あればB列「10大」の行で送る（アプリは持参数の内数として表示）
+        If r <> OMORI_ROW Then
+            If 大盛り行あり(ws, CLng(r) + 1, cols) Then
+                sh.Cells(outRow, 1).Value = ThisWorkbook.Sheets(2).Name
+                sh.Cells(outRow, 2).Value = CStr(ws.Cells(r, 1).Value) & "大"
+                outCol = 3
+                For Each c In cols
+                    sh.Cells(outRow, outCol).Value = 大盛りの文字(ws.Cells(CLng(r) + 1, c).Value)
+                    outCol = outCol + 1
+                Next c
+                outRow = outRow + 1
+            End If
+        End If
     Next r
 
     'NASに控えを残す（つながらないときはPCの一時フォルダ）
@@ -258,6 +272,29 @@ Private Function 送信ファイル作成(ws As Worksheet, ByVal targetDate As Date) As 
     Application.EnableEvents = True
     Application.ScreenUpdating = True
     送信ファイル作成 = outPath
+End Function
+
+'メニューの1段下の行（A列は空）に「大」の入ったマスが1つでもあれば大盛りの行。容器の種類では判定しない（書いてあれば送る）
+Private Function 大盛り行あり(ws As Worksheet, ByVal r As Long, cols As Collection) As Boolean
+    Dim c As Variant
+    Dim v As Variant
+
+    If Trim(CStr(ws.Cells(r, 1).Value)) <> "" Then Exit Function
+    For Each c In cols
+        v = ws.Cells(r, c).Value
+        If Not IsError(v) Then
+            If InStr(CStr(v), "大") > 0 Then
+                大盛り行あり = True
+                Exit Function
+            End If
+        End If
+    Next c
+End Function
+
+'マスの文字をそのまま送る（「大2」→アプリで2・空や「大」の無いマスは0）。エラー値は空にする
+Private Function 大盛りの文字(ByVal v As Variant) As String
+    If IsError(v) Then Exit Function
+    大盛りの文字 = CStr(v)
 End Function
 
 '店舗名変換にある店は変換先の名前、無い列（臨時の列）は「臨時:」＋7行目の名前で送る

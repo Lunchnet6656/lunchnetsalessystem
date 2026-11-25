@@ -52,7 +52,10 @@
 td.iq-cell > button { width: var(--iq-cell-w); height: 56px; border: 0; padding: 0; background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; color: inherit; }
 td.iq-cell > button:focus-visible { outline: 3px solid var(--bs-primary-border-subtle); outline-offset: -3px; }
 .iq-n { font-size: 18px; font-weight: 700; line-height: 1; }
-.iq-plan { font-size: 11px; color: var(--bs-warning-text-emphasis); margin-top: 3px; white-space: nowrap; }
+.iq-plan { font-size: 11px; color: var(--bs-warning-text-emphasis); margin-top: 2px; white-space: nowrap; line-height: 1.2; }
+/* (大2)：持参数のうち大盛り。持参数より多い時は赤字＋赤枠（色だけに頼らない） */
+.iq-big { font-size: 11px; font-weight: 500; color: var(--ln-color-text-strong); margin-top: 2px; white-space: nowrap; line-height: 1.2; }
+.iq-big--over { color: var(--ln-color-danger); font-weight: 700; outline: 1px solid var(--ln-color-danger); border-radius: 3px; padding: 0 2px; }
 .iq-tick { position: absolute; top: 2px; left: 3px; font-size: 11px; color: var(--ln-color-success); font-weight: 700; line-height: 1; }
 td.iq-cell.iq-cell--zero .iq-n { color: var(--ln-color-text-dim); font-weight: 400; }
 #iq-grid td.iq-cell--diff { background: var(--bs-warning-bg-subtle); }
@@ -110,7 +113,11 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
 .iq-tile { height: var(--iq-tile-h); padding: 0 12px; border: 2px solid var(--ln-color-border); border-radius: 10px; background: var(--ln-color-white); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; position: relative; }
 .iq-tile .iq-tl { font-size: 14px; font-weight: 500; white-space: nowrap; }
 .iq-tile .iq-tn { font-size: calc(var(--iq-tile-h) * .34); font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
-.iq-tile .iq-tp { font-size: 11px; color: var(--bs-warning-text-emphasis); white-space: nowrap; }
+.iq-tile .iq-tp { font-size: 11px; color: var(--bs-warning-text-emphasis); white-space: nowrap; line-height: 1.2; }
+.iq-tsub { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.iq-tile .iq-big { margin-top: 0; font-size: 12px; }
+/* 数字の下に (大2)・予定 の行があるタイルは、✓を右上に（右下だと文字に重なる） */
+.iq-tile--done:has(.iq-tsub)::after { top: 2px; bottom: auto; }
 .iq-tile--diff { background: var(--bs-warning-bg-subtle); }
 .iq-tile--dirty .iq-tn { color: var(--bs-primary); }
 .iq-tile--selected { border-color: var(--bs-primary); box-shadow: 0 0 0 2px var(--bs-primary); }

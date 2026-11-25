@@ -2,12 +2,16 @@
 
 画面アップロード（upload_view）と自動送信API（api_item_quantity）で共用する。
 形式：シート名=対象日(yyyymmdd)、1行目C列〜=店名、2行目〜 A=対象wk(yyyymmdd)/B=商品No/C〜=数量。
+大盛りの行（マクロ第7版〜）：B=「10大」のように No.＋大、C〜=振分表のメニューの1段下のマスそのまま（「大2」／空）。
+第6版までは大盛りの行が無い（大盛り0として受ける）。
 
 振分表マクロは空白セルを詰めて書き出すため、空白が1つあるとそれ以降の数字が隣の店へズレる。
 ズレた数字を黙って登録しないよう、「1つでもおかしければ1件も保存しない」。
 1行目の名前は 販売場所 → 振分だけの項目（なだや等・振分の消し込みにだけ使う）の順で引く。
 「臨時:」で始まる名前は振分表の店舗名変換に無い列（学園1等・その日だけの列）。登録なしで受け、その日の画面にだけ出す。
 """
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -20,7 +24,8 @@ from sales.models import (
     AllocationExtra, AllocationExtraQuantity, Holiday, ItemQuantity, Product, ProductionAdjustment, SalesLocation,
 )
 
-MAX_PRODUCT_ROW = 12  # 2〜12行目＝商品No.1〜11（11=大盛りご飯）
+BIG_ROW = re.compile(r"^(\d+)大$")   # 大盛りの行のB列（「10大」）
+BIG_CELL = re.compile(r"大(\d+)")     # 大盛りの行のマス（「大2」）。「大」が無い・空は0
 TEMP_PREFIX = "臨時:"  # 振分表マクロが店舗名変換に無い列に付ける印
 # 大盛りごはん（No.11）は弁当ではない。振分・消し込み・合計・2面の対象外（日計表の total_quantity と同じ扱い）
 EXTRA_PRODUCT_NO = 11
@@ -46,6 +51,8 @@ class ParsedItemQuantity:
     warnings: list = field(default_factory=list)
     # 保存の時に決める2面（product_id）。受信記録（ItemQuantityUpload.two_men）に残す
     two_men: list = field(default_factory=list)
+    # 大盛りの数（持参数の内数）。{(product_id, 列の SalesLocation/AllocationExtra/TempColumn): 数}。無いマスは0
+    big: dict = field(default_factory=dict)
 
 
 def _parse_yyyymmdd(value):
@@ -53,6 +60,26 @@ def _parse_yyyymmdd(value):
         return datetime.strptime(str(value).strip(), "%Y%m%d").date()
     except (TypeError, ValueError):
         return None
+
+
+def _normalize(value):
+    # 振分表は手入力なので全角の数字・空白が混じる
+    return re.sub(r"\s", "", unicodedata.normalize("NFKC", str(value)))
+
+
+def _big_row_no(value):
+    """大盛りの行ならメニューNo.、そうでなければ None。"""
+    if not isinstance(value, str):
+        return None
+    m = BIG_ROW.match(_normalize(value))
+    return int(m.group(1)) if m else None
+
+
+def _big_count(value):
+    if value is None:
+        return 0
+    m = BIG_CELL.search(_normalize(value))
+    return int(m.group(1)) if m else 0
 
 
 def parse_item_quantity_workbook(fileobj) -> ParsedItemQuantity:
@@ -101,9 +128,22 @@ def parse_item_quantity_workbook(fileobj) -> ParsedItemQuantity:
     products = {
         p.no: p for p in Product.objects.filter(week=result.target_week)
     }
-    for row in range(2, MAX_PRODUCT_ROW + 1):
+    for row in range(2, sheet.max_row + 1):
         product_no = sheet.cell(row=row, column=2).value
         if product_no is None:
+            continue
+        big_no = _big_row_no(product_no)
+        if big_no is not None:
+            product = products.get(big_no)
+            if product is None:
+                result.errors.append(
+                    f"{row}行目：対象wk {result.target_week:%Y%m%d} のメニューNo.{big_no}（大盛り）がアプリにありません"
+                )
+                continue
+            for col, name, loc in headers:
+                n = _big_count(sheet.cell(row=row, column=col).value)
+                if n and loc is not None:
+                    result.big[(product.id, loc)] = n
             continue
         product = products.get(product_no)
         if product is None:
@@ -152,10 +192,11 @@ def save_item_quantities(parsed: ParsedItemQuantity) -> int:
         }
         for product, loc, quantity in parsed.entries:
             iq = existing.get((product.id, loc.id))
+            big = parsed.big.get((product.id, loc), 0)
             if iq is None:
                 ItemQuantity.objects.create(
                     target_date=target_date, target_week=target_week, product=product,
-                    sales_location=loc, quantity=quantity, planned_quantity=quantity,
+                    sales_location=loc, quantity=quantity, planned_quantity=quantity, big_quantity=big,
                 )
                 continue
             # 振り分けた数と違う数が届いたら、その消し込みはやり直し
@@ -164,7 +205,8 @@ def save_item_quantities(parsed: ParsedItemQuantity) -> int:
                 iq.checked_by = None
             iq.quantity = quantity
             iq.planned_quantity = quantity
-            iq.save(update_fields=["quantity", "planned_quantity", "checked_at", "checked_by"])
+            iq.big_quantity = big
+            iq.save(update_fields=["quantity", "planned_quantity", "big_quantity", "checked_at", "checked_by"])
         _save_extra_quantities(parsed)
         parsed.two_men = rank_two_men(_planned_totals(parsed))
         _rebase_adjustments(parsed.target_date)
@@ -216,6 +258,7 @@ def _resolve_temp_columns(parsed):
         temps[t] = extra
     parsed.extra_entries = [(p, temps.get(x, x) if isinstance(x, TempColumn) else x, q)
                             for p, x, q in parsed.extra_entries]
+    parsed.big = {(pid, temps.get(x, x) if isinstance(x, TempColumn) else x): n for (pid, x), n in parsed.big.items()}
 
 
 def _save_extra_quantities(parsed):
@@ -227,10 +270,11 @@ def _save_extra_quantities(parsed):
     }
     for product, extra, quantity in parsed.extra_entries:
         x = existing.get((product.id, extra.id))
+        big = parsed.big.get((product.id, extra), 0)
         if x is None:
             AllocationExtraQuantity.objects.create(
                 target_date=parsed.target_date, product=product, extra=extra,
-                quantity=quantity, planned_quantity=quantity,
+                quantity=quantity, planned_quantity=quantity, big_quantity=big,
             )
             continue
         if x.quantity != quantity:
@@ -238,7 +282,8 @@ def _save_extra_quantities(parsed):
             x.checked_by = None
         x.quantity = quantity
         x.planned_quantity = quantity
-        x.save(update_fields=["quantity", "planned_quantity", "checked_at", "checked_by"])
+        x.big_quantity = big
+        x.save(update_fields=["quantity", "planned_quantity", "big_quantity", "checked_at", "checked_by"])
 
 
 def is_business_day(d: date) -> bool:
