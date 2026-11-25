@@ -61,6 +61,8 @@
     locations.forEach(function (l) { if (isDone(p, l.id)) n++; });
     return n;
   }
+  // 2面はサーバーが受信の時に決めたもの。修正で入れ替わらないよう画面で計算し直さない
+  function twoBadge(p) { return productOf(p).two ? '<span class="iq-2men" aria-label="2面">2面</span>' : ''; }
 
   /* ── 一覧の表（数の修正もここ） ── */
   function renderGrid() {
@@ -83,9 +85,10 @@
       var rc = [];
       if (sel && sel.p === p.id) rc.push('iq-focus');
       if (p.extra) rc.push('iq-extra');
+      var sub = dc ? '<span class="iq-ckcount">✓' + dc + '/' + activeCount + '</span>' : '';
       h += '<tr' + (rc.length ? ' class="' + rc.join(' ') + '"' : '') + '><td class="c-name"><button type="button" class="iq-menu" data-menu="' + p.id + '">' +
-        esc(p.name) + (p.extra ? '<span class="badge text-bg-light iq-extra-badge">合計外</span>' : '') +
-        (dc ? '<span class="iq-ckcount">✓' + dc + '/' + activeCount + '</span>' : '') + '</button></td>' +
+        '<span class="iq-mline">' + twoBadge(p.id) + esc(p.name) + (p.extra ? '<span class="badge text-bg-light iq-extra-badge">合計外</span>' : '') + '</span>' +
+        (sub ? '<span class="iq-msub">' + sub + '</span>' : '') + '</button></td>' +
         '<td class="c-tot iq-row-total"><div class="iq-tot-now">' + fmt(t.now) + '</div>' +
         (t.now !== t.plan ? '<div class="iq-tot-plan">予定' + fmt(t.plan) + '</div>' : '') + '</td>';
       locations.forEach(function (l) {
@@ -115,6 +118,10 @@
     h += '</tr></tfoot>';
     var box = $('iq-gridbox'), sx = box.scrollLeft, sy = box.scrollTop;
     $('iq-grid').innerHTML = h;
+    // 合計の列はメニュー名の列の右に固定する。名前＋2面の実際の幅に合わせないと重なる
+    var nameW = 0;
+    $('iq-grid').querySelectorAll('tbody .c-name').forEach(function (td) { nameW = Math.max(nameW, td.offsetWidth); });
+    if (nameW) root.style.setProperty('--iq-name-w', nameW + 'px');
     box.scrollLeft = sx; box.scrollTop = sy;
     $('iq-sum-now').textContent = fmt(gNow);
     $('iq-sum-plan').textContent = gNow !== gPlan ? '予定 ' + fmt(gPlan) : '';
@@ -127,12 +134,12 @@
     $('iq-chips').innerHTML = bentos.map(function (x) {
       var dc = doneCount(x.id);
       return '<button type="button" class="iq-chip' + (x.id === p ? ' on' : '') + (dc === activeCount ? ' done' : '') + '" data-chip="' + x.id + '">' +
-        esc(x.name) + '<span class="iq-pg">' + dc + '/' + activeCount + '</span></button>';
+        twoBadge(x.id) + esc(x.name) + '<span class="iq-pg">' + dc + '/' + activeCount + '</span></button>';
     }).join('');
     var dc = doneCount(p), t = rowTotals(p), done = dc === activeCount;
     var kh = $('iq-khead');
     kh.classList.toggle('done', done);
-    kh.innerHTML = '<span class="iq-km">' + esc(productOf(p).name) + '</span>' +
+    kh.innerHTML = '<span class="iq-kname">' + twoBadge(p) + '<span class="iq-km">' + esc(productOf(p).name) + '</span></span>' +
       '<span class="iq-kp">' + (done ? '消し込み完了' : '消し込み <b>' + dc + '</b>／' + activeCount + '店') + '</span>' +
       '<span class="iq-kp iq-kp-total">合計 ' + fmt(t.now) + '</span><span class="iq-spacer"></span>' +
       '<button type="button" class="btn btn-outline-secondary iq-h" id="iq-undo"' + (lastAction ? '' : ' disabled') + '>戻す</button>' +

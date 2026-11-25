@@ -553,7 +553,7 @@ def upload_view(request):
             saved = save_item_quantities(parsed)
             ItemQuantityUpload.objects.create(
                 target_date=parsed.target_date, source="screen", ok=True, saved_count=saved,
-                errors=parsed.warnings,
+                errors=parsed.warnings, two_men=parsed.two_men,
             )
             date = parsed.target_date
             messages.success(request, '持参数データがアップロードされました。')

@@ -343,6 +343,9 @@ class ItemQuantityUpload(models.Model):
     ok = models.BooleanField(default=False)
     saved_count = models.IntegerField(default=0)
     errors = models.JSONField(default=list, blank=True)
+    # 2面（その日の持参数の予定の合計が多い上位2メニューの product_id）。受信の時に決めて、修正では変えない。
+    # 空（None）はこの項目より前の受信
+    two_men = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-received_at", "-id"]

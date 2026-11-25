@@ -19,6 +19,8 @@ from sales.models import AllocationExtra, AllocationExtraQuantity, Holiday, Item
 
 MAX_PRODUCT_ROW = 12  # 2〜12行目＝商品No.1〜11（11=大盛りご飯）
 TEMP_PREFIX = "臨時:"  # 振分表マクロが店舗名変換に無い列に付ける印
+# 大盛りごはん（No.11）は弁当ではない。振分・消し込み・合計・2面の対象外（日計表の total_quantity と同じ扱い）
+EXTRA_PRODUCT_NO = 11
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ class ParsedItemQuantity:
     errors: list = field(default_factory=list)
     # 止めずに知らせるだけのもの
     warnings: list = field(default_factory=list)
+    # 保存の時に決める2面（product_id）。受信記録（ItemQuantityUpload.two_men）に残す
+    two_men: list = field(default_factory=list)
 
 
 def _parse_yyyymmdd(value):
@@ -159,7 +163,28 @@ def save_item_quantities(parsed: ParsedItemQuantity) -> int:
             iq.planned_quantity = quantity
             iq.save(update_fields=["quantity", "planned_quantity", "checked_at", "checked_by"])
         _save_extra_quantities(parsed)
+        parsed.two_men = rank_two_men(_planned_totals(parsed))
     return len(parsed.entries) + len(parsed.extra_entries)
+
+
+def _planned_totals(parsed):
+    """2面の基準：販売場所＋振分だけの項目の数。臨時の列（その日だけの学園1等）は入れない。"""
+    totals = {}
+    for product, _, quantity in parsed.entries:
+        totals[product] = totals.get(product, 0) + quantity
+    for product, extra, quantity in parsed.extra_entries:
+        if not extra.temp_date:
+            totals[product] = totals.get(product, 0) + quantity
+    return totals
+
+
+def rank_two_men(totals):
+    """{Product: 合計} から2面の product_id を2つ。同数はNo.の小さい方。0食のメニューは選ばない。"""
+    ranked = sorted(
+        ((p, t) for p, t in totals.items() if p.no != EXTRA_PRODUCT_NO and t > 0),
+        key=lambda pt: (-pt[1], pt[0].no, pt[0].id),
+    )
+    return [p.id for p, _ in ranked[:2]]
 
 
 def _resolve_temp_columns(parsed):

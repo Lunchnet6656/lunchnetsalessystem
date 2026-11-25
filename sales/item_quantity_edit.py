@@ -16,7 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from sales.iq_print import create_job as create_print_job
-from sales.item_quantity_import import next_business_day
+from sales.item_quantity_import import EXTRA_PRODUCT_NO, next_business_day, rank_two_men
 from sales.models import (
     AllocationExtra, AllocationExtraQuantity, AllocationLayout, SalesLocation, DailyReport, ItemQuantity, ItemQuantityChange, ItemQuantityUpload,
 )
@@ -24,9 +24,6 @@ from sales.models import (
 logger = logging.getLogger(__name__)
 
 WEEKDAYS = "月火水木金土日"
-
-# 大盛りごはん（No.11）は弁当ではない。振分・消し込みの対象外で、合計にも入れない（日計表の total_quantity と同じ扱い）
-EXTRA_PRODUCT_NO = 11
 
 
 def editable_dates(today):
@@ -164,6 +161,15 @@ class Day:
             plan[ck] = plan.get(ck, 0) + iq.planned_quantity
         return {c.key for c in self.columns if not now.get(c.key) and not plan.get(c.key)}
 
+    def two_men(self, upload):
+        """受信の時に決めた2面。この項目より前の受信は予定の数から出す（予定は修正では変わらないので同じ結果）。"""
+        if upload and upload.two_men is not None:
+            return set(upload.two_men)
+        totals = {}
+        for iq in self.rows + [x for x in self.extra_rows if not x.extra.temp_date]:
+            totals[iq.product] = totals.get(iq.product, 0) + iq.planned_quantity
+        return set(rank_two_men(totals))
+
     def get_or_create(self, product_id, column):
         iq = self.cells.get((product_id, column.key))
         if iq is None:
@@ -198,11 +204,13 @@ def screen(d, today, user):
         {"date": nxt, "label": short_date(nxt), "suffix": "明日" if nxt == today + timedelta(days=1) else ""},
     ]
     history = _history(d, upload)
+    two = day.two_men(upload)
     data = {
         "date": d.isoformat(),
         "editable": editable,
         "uploadId": upload.id if upload else None,
-        "products": [{"id": p.id, "name": p.name, "extra": p.no == EXTRA_PRODUCT_NO} for p in day.products],
+        "products": [{"id": p.id, "name": p.name, "extra": p.no == EXTRA_PRODUCT_NO, "two": p.id in two}
+                     for p in day.products],
         # 並びは販売場所データの［振分設定］の順。便の区切りは画面側で、便が変わる所に入れる
         "locations": [
             {"id": c.key, "name": c.name, "off": c.key in off, "skip": c.check_skip,

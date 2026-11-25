@@ -65,7 +65,7 @@ def api_item_quantity(request):
     saved = save_item_quantities(parsed)
     ItemQuantityUpload.objects.create(
         target_date=parsed.target_date, source="api", ok=True, saved_count=saved,
-        errors=parsed.warnings,
+        errors=parsed.warnings, two_men=parsed.two_men,
     )
 
     published = False

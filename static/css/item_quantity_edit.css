@@ -37,11 +37,15 @@
 .iq-tot-now { font-weight: 700; font-size: 16px; line-height: 1.1; }
 .iq-tot-plan { font-size: 11px; color: var(--ln-color-text-muted); white-space: nowrap; }
 
-.iq-menu { all: unset; box-sizing: border-box; display: flex; align-items: center; height: 52px; width: 100%; cursor: pointer; white-space: nowrap; font-weight: 500; }
+/* メニュー名のセルは「1行目＝2面＋名前／2行目＝あと・✓数（ある時だけ）」。横に並べると固定列が広がり店が見えなくなる */
+.iq-menu { all: unset; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; width: 100%; cursor: pointer; white-space: nowrap; font-weight: 500; }
 .iq-menu:focus-visible { outline: 3px solid var(--bs-primary-border-subtle); outline-offset: -3px; }
-.iq-ckcount { font-size: 11px; color: var(--ln-color-success); margin-left: 8px; font-weight: 500; }
+.iq-mline, .iq-msub { display: flex; align-items: center; gap: 6px; white-space: nowrap; line-height: 1.2; }
+.iq-ckcount { font-size: 11px; color: var(--ln-color-success); font-weight: 500; }
+/* 2面：黒地・白文字（青＝選択／黄＝予定と違う／緑＝済／赤＝あと と重ならない色） */
+.iq-2men { flex: none; display: inline-block; padding: 1px 5px; border-radius: 4px; background: var(--ln-color-dark); color: var(--ln-color-white); font-size: 11px; font-weight: 700; line-height: 1.4; white-space: nowrap; letter-spacing: .02em; }
 
-td.iq-cell > button { width: var(--iq-cell-w); height: 52px; border: 0; padding: 0; background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; color: inherit; }
+td.iq-cell > button { width: var(--iq-cell-w); height: 56px; border: 0; padding: 0; background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; color: inherit; }
 td.iq-cell > button:focus-visible { outline: 3px solid var(--bs-primary-border-subtle); outline-offset: -3px; }
 .iq-n { font-size: 18px; font-weight: 700; line-height: 1; }
 .iq-plan { font-size: 11px; color: var(--bs-warning-text-emphasis); margin-top: 3px; white-space: nowrap; }
@@ -77,9 +81,12 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
 .iq-chip.done { border-color: var(--ln-color-success); color: var(--ln-color-success); background: var(--ln-color-success-bg); }
 .iq-chip.done.on { background: var(--ln-color-success); color: var(--ln-color-white); }
 .iq-chip.done .iq-pg { color: inherit; }
+.iq-chip.on .iq-2men { background: var(--ln-color-white); color: var(--ln-color-dark); }
 .iq-khead { display: flex; align-items: center; gap: 8px 14px; padding: 10px 12px; flex-wrap: wrap; white-space: nowrap; background: var(--bs-primary-bg-subtle); border-bottom: 2px solid var(--bs-primary); flex: none; }
 .iq-khead.done { background: var(--ln-color-success-bg); border-bottom-color: var(--ln-color-success); }
+.iq-kname { display: inline-flex; align-items: center; gap: 8px; }
 .iq-km { font-size: 24px; font-weight: 700; color: var(--bs-primary); }
+.iq-khead .iq-2men { font-size: 14px; padding: 2px 7px; }
 .iq-khead.done .iq-km { color: var(--ln-color-success); }
 .iq-kp { font-size: 15px; font-variant-numeric: tabular-nums; }
 .iq-kp b { font-size: 20px; }
@@ -163,7 +170,7 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
   .iq-h { padding-left: 8px; padding-right: 8px; }
   .iq-rsec { min-width: 96px; }
   .iq-khead { gap: 4px 8px; padding: 8px 10px; }
-  .iq-khead .iq-km { flex: 1 0 100%; }
+  .iq-khead .iq-kname { flex: 1 0 100%; }
   .iq-khead .iq-kp-total { display: none; }
   .iq-km { font-size: 20px; }
   /* 1件を2行に（時刻・店・数／メニュー・担当） */
@@ -176,7 +183,7 @@ td.iq-cell--off .iq-n, #iq-grid thead th.iq-off { color: var(--ln-color-text-dim
 /* 大盛りごはん：合計外の行は控えめに */
 #iq-grid tr.iq-extra td { color: var(--ln-color-text-muted); }
 #iq-grid tr.iq-extra td.c-name, #iq-grid tr.iq-extra td.c-tot { background: var(--ln-color-surface-muted); }
-.iq-extra-badge { margin-left: 8px; font-size: 11px; font-weight: 500; border: 1px solid var(--ln-color-border); white-space: nowrap; }
+.iq-extra-badge { font-size: 11px; font-weight: 500; border: 1px solid var(--ln-color-border); white-space: nowrap; }
 
 /* ── 全画面（html.iq-full）：作業に要らない所を隠し、表・タイルを大きく ── */
 .iq-full-exit { display: none !important; }
