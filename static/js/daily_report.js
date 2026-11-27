@@ -317,8 +317,8 @@ function autoSaveForm(manual) {
     var key = getAutoSaveKey();
     if (!key) return false;
 
-    var wasManual = false;
-    try { wasManual = !!(JSON.parse(localStorage.getItem(key) || '{}').__manual); } catch (e) {}
+    var prev = readJSON(localStorage, key) || {};
+    var wasManual = !!prev.__manual;
     // 有意なデータがない場合は保存しない（一時保存したものは、その後の自動保存でも残す）
     if (manual !== true && !wasManual && !hasMeaningfulData(form)) return false;
 
@@ -341,6 +341,8 @@ function autoSaveForm(manual) {
         (data['__reasons'] = data['__reasons'] || []).push(cb.name + '\t' + cb.value);
     });
     data.__manual = manual === true || wasManual;
+    // 送信直後のページ離脱でも自動保存が走るので、「送信中」の印を消さない
+    if (prev.__pendingSend) data.__pendingSend = true;
     data.__savedAt = new Date().toISOString();
     data.__planRows = document.querySelectorAll('#plan-rows .dr-plan-row').length;
     data.__eventRows = document.querySelectorAll('#event-rows .dr-event-row').length;
@@ -368,24 +370,36 @@ function tempSave() {
     document.querySelectorAll('.js-temp-save-msg').forEach(function(el) { el.textContent = msg; });
 }
 
+function sentStatusEl() { return document.getElementById('sent-status'); }
+
+function readJSON(storage, key) {
+    try { return JSON.parse(storage.getItem(key) || 'null'); } catch (e) { return null; }
+}
+
 function restoreDraft() {
     var key = getAutoSaveKey();
     if (!key) return;
+    var status = sentStatusEl();
 
-    var saved;
-    try {
-        saved = localStorage.getItem(key);
-    } catch(e) {
-        return;
+    var data = readJSON(localStorage, key);
+    if (data && data.__pendingSend) {
+        if (status && status.dataset.restoreDraft === '1') {
+            // 送信済みの売り場で止められて戻ってきた（#210）：聞かずに戻す。
+            // 販売所を選び直すと、ページを離れるときの自動保存が選び直した販売所の分として残すので引き継がれる
+            delete data.__pendingSend;
+            try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
+            applyDraft(data);
+            return;
+        }
+        if (status && status.dataset.blocked === '0' && status.dataset.sentAt
+                && new Date(status.dataset.sentAt) >= new Date(data.__savedAt)) {
+            // 保存した後に自分の送信が届いている＝前回の送信は保存できている
+            try { localStorage.removeItem(key); } catch (e) {}
+            return;
+        }
+        // 送信の結果が分からない（通信エラー等）ときは、ふだんの一時保存として扱う
     }
-    if (!saved) return;
-
-    var data;
-    try {
-        data = JSON.parse(saved);
-    } catch(e) {
-        return;
-    }
+    if (!data) return;
 
     // 保存データに有意な値があるかチェック
     var hasMeaningful = false;
@@ -418,7 +432,10 @@ function restoreDraft() {
         localStorage.removeItem(key);
         return;
     }
+    applyDraft(data);
+}
 
+function applyDraft(data) {
     var form = reportForm();
     if (!form) return;
 
@@ -477,13 +494,6 @@ function restoreDraft() {
     updateUnusualBlock();
 }
 
-function clearDraft() {
-    var key = getAutoSaveKey();
-    if (key) {
-        try { localStorage.removeItem(key); } catch(e) {}
-    }
-}
-
 function setupAutoSave() {
     var form = reportForm();
     if (!form) return;
@@ -494,8 +504,15 @@ function setupAutoSave() {
     document.addEventListener('change', debouncedSave);
 
     // 送信したときだけ消す（「データを表示」を押し直しても一時保存は残す）
+    // 送信時は消さずに「送信中」として残す。送信済みの売り場で止められたら、戻った画面でこれを復元する（#210）
     form.addEventListener('submit', function(e) {
-        if (e.submitter && e.submitter.value === 'send') clearDraft();
+        if (!(e.submitter && e.submitter.value === 'send')) return;
+        if (!autoSaveForm(true)) return;
+        var key = getAutoSaveKey();
+        var data = readJSON(localStorage, key);
+        if (!data) return;
+        data.__pendingSend = true;
+        try { localStorage.setItem(key, JSON.stringify(data)); } catch (err) {}
     });
     document.querySelectorAll('.js-temp-save').forEach(function(btn) {
         btn.addEventListener('click', tempSave);

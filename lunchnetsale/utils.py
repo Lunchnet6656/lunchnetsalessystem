@@ -9,8 +9,12 @@ def is_report_owner(user, report):
     担当者名 person_in_charge とユーザーのフルネームの一致で本人とみなす。
     これは views.py の report_message_reply 等で既に使われている運用ルールに合わせたもの。
     """
-    full_name = f"{user.last_name} {user.first_name}".strip()
-    return (
-        (report.submitted_by_id is not None and report.submitted_by_id == user.id)
-        or (report.submitted_by_id is None and report.person_in_charge == full_name)
-    )
+    if report.submitted_by_id is not None:
+        return report.submitted_by_id == user.id
+    # 手入力の担当者名は「姓 名」「姓名」「姓　名」がまざるので、空白を除いて比べる
+    full_name = _no_space(f"{user.last_name}{user.first_name}")
+    return bool(full_name) and _no_space(report.person_in_charge or "") == full_name
+
+
+def _no_space(text):
+    return "".join(text.split())

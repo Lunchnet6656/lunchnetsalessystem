@@ -265,3 +265,15 @@
         max-width: 400px;
     }
 }
+
+/* 送信済みの売り場の知らせ（#210）。結論とだれ・いつを2行に分け、どちらも折り返さない */
+.dr-sent-status {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.6rem 0.9rem;
+}
+.dr-sent-status strong,
+.dr-sent-status span {
+    white-space: nowrap;
+}

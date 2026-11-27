@@ -7,6 +7,7 @@ from django.contrib.auth.models import AbstractUser
 from django.contrib.auth.models import User
 from django.utils.timezone import now
 from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
 
 
 def _generate_qr_token():
@@ -691,6 +692,9 @@ class DailyReport(models.Model):
         null=True, blank=True,
         related_name='submitted_reports'
     )
+    # 入力フォームから送った時刻（#210）。空＝この欄の追加前の日計表・管理者の修正画面で作ったもの
+    first_submitted_at = models.DateTimeField(null=True, blank=True)
+    last_submitted_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True) # 自動で更新日時を記録
 
     class Meta:
@@ -1141,6 +1145,26 @@ class DailyReportDiscountLine(models.Model):
 
     def __str__(self):
         return f"{self.report} {self.label} ×{self.quantity}"
+
+
+class DailyReportOverwrite(models.Model):
+    """本人が再送信で上書きする直前の日計表の控え（#210）。画面は無く、必要なときに開発部が取り出す。
+    日計表を消しても控えは残す（消した日計表の中身を追うため）。"""
+    report = models.ForeignKey(DailyReport, on_delete=models.SET_NULL, null=True, blank=True, related_name="overwrites")
+    date = models.DateField()
+    location = models.CharField(max_length=100)
+    overwritten_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name="daily_report_overwrites")
+    overwritten_at = models.DateTimeField(auto_now_add=True)
+    header = models.JSONField(encoder=DjangoJSONEncoder)
+    entries = models.JSONField(encoder=DjangoJSONEncoder, default=list)
+    discount_lines = models.JSONField(encoder=DjangoJSONEncoder, default=list)
+
+    class Meta:
+        ordering = ["-overwritten_at"]
+
+    def __str__(self):
+        return f"{self.date} {self.location} 上書き前の控え（{self.overwritten_at:%Y-%m-%d %H:%M}）"
 
 
 class PriceChangeLog(models.Model):

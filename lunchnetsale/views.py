@@ -57,7 +57,8 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.utils.timezone import now
 import urllib.parse
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from sales import daily_report_guard as drg
 from .utils import is_report_owner
 from sales.permissions import menu_permission_required
 
@@ -784,7 +785,43 @@ def daily_report_view(request):
         report_date = parse_date(selected_date) if selected_date else None
         bento_prices = sorted({it['price'] for it in item_data if it['is_bento'] and it['price'] > 0}, reverse=True)
         discount_fields = drc.input_fields(report_date, service, bento_prices) if report_date else []
-        
+
+        def form_page(sent_status, restore_draft=False):
+            return render(request, 'daily_report.html', {
+                'dates': dates,
+                'locations': locations,
+                'item_data': item_data,
+                'selected_date': selected_date,
+                'selected_location': selected_location,
+                'selected_person': selected_person,
+                'selected_weather': selected_weather,
+                'weather_options': weather_options,
+                'temp_options': temp_options,
+                'selected_temp': selected_temp,
+                'othersitem': others_item,
+                'service': service,
+                'comment': comment,
+                'food_count_setting': food_count_setting,
+                'unique_prices': unique_prices,
+                'sent_status': sent_status,
+                'restore_draft': restore_draft,
+                **(dqf.input_context(service, report_date) if report_date else {}),
+                **_stamp_coupon_context(service, report_date),
+                **_discount_context(service, discount_fields, bento_prices, [
+                    drc.EntryRow(it['menu_no'], it['price'], it['quantity'], it['quantity'],
+                                 is_large=not it['is_bento'])
+                    for it in item_data
+                ]),
+            })
+
+        def refused(sent_status):
+            # 入力はフォーム送信の直前に端末へ一時保存してあるので、画面を戻したら自動で復元させる
+            messages.error(request, sent_status.refusal, extra_tags='alert alert-danger')
+            return form_page(sent_status, restore_draft=True)
+
+        def same_day_location():
+            return DailyReport.objects.filter(date=report_date, location=selected_location)
+
         # 日付と販売場所に基づいて既存のDailyReportを取得または作成
         if action == 'send':
             logger.debug("送信処理開始: 担当者=%s", selected_person)
@@ -799,7 +836,10 @@ def daily_report_view(request):
             if existing_report and existing_report.confirmed:
                 messages.error(request, f'この日付（{selected_date}）の{selected_location}の日計表は既に集計済みのため、送信できません。', extra_tags='alert alert-danger')
                 return redirect('daily_report')
-                
+            early = drg.status_for(request.user, existing_report)
+            if early and early.blocked:
+                return refused(early)
+
             # 画面に出した割引欄と、送信時に作り直した欄が食い違う＝表示後に日付・販売所を変えた
             if _is_legacy_discount_form(request.POST):
                 discount_lines = _legacy_form_lines(DailyReport(
@@ -858,116 +898,93 @@ def daily_report_view(request):
                 service_price = service.service_price
             rows_by_no = {row.product_no: row for row in rows}
 
-            # 既存の処理を続行（C7: ヘッダ・明細・古エントリ削除をまとめてトランザクション保存）
-            with transaction.atomic():
-                report, created = DailyReport.objects.update_or_create(
-                    date=parse_date(selected_date),
-                    location=selected_location,
-                    defaults={
-                        'location_no':service.no,
-                        'person_in_charge': selected_person,
-                        'weather': ','.join(selected_weather),
-                        'temp': ','.join(selected_temp),
-                        'total_quantity': total_quantity,
-                        'sales_price_quantity_1': sales_price_quantity_1,
-                        'sales_price_quantity_2': sales_price_quantity_2,
-                        'sales_price_quantity_3': sales_price_quantity_3,
-                        'total_sales_quantity': total_sales_quantity,
-                        'total_remaining': total_remaining,
-                        'total_revenue': total_revenue,
-                        'others_sales_1': others_sales_1,
-                        'others_price1': others_price1,
-                        'others_sales_quantity1': others_sales_quantity1,
-                        'others_sales_2': others_sales_2,
-                        'others_price2': others_price2,
-                        'others_sales_quantity2': others_sales_quantity2,
-                        'total_others_sales': total_others_sales,
-                        'no_rice_quantity': no_rice_quantity,
-                        'extra_rice_quantity': extra_rice_quantity,
-                        'coupon_type_600': coupon_type_600,
-                        'coupon_type_700': coupon_type_700,
-                        'coupon_type_750': coupon_type_750,
-                        'discount_50': discount_50,
-                        'discount_100': discount_100,
-                        'service_name': service_name,
-                        'service_price': service_price,
-                        'service_type_600': service_type_600,
-                        'service_type_700': service_type_700,
-                        'service_type_750': service_type_750,
-                        'service_type_100': service_type_100,
-                        'total_discount': total_discount,
-                        'paypay': paypay,
-                        'digital_payment': digital_payment,
-                        'cash': cash,
-                        'sales_difference': sales_difference,
-                        'departure_time': departure_time if departure_time else None,
-                        'arrival_time': arrival_time if arrival_time else None,
-                        'opening_time': opening_time if opening_time else None,
-                        'sold_out_time': sold_out_time if sold_out_time else None,
-                        'closing_time': closing_time if closing_time else None,
-                        'gasolin': gasolin,
-                        'highway': highway,
-                        'parking': parking,
-                        'part': part,
-                        'others': others,
-                        'comments': comment,
-                        'food_count_setting': food_count_setting,
-                        'submitted_by': request.user,
-                        **dqf.answer_fields(request.POST, service, report_date, total_sales_quantity,
-                                            total_remaining, sold_out_time, user=request.user),
-                    }
-                )
-                # DailyReportEntryの作成または更新
-                processed_product_nos = []
-                for item in item_data:
-                    row = rows_by_no[item['menu_no']]
-                    DailyReportEntry.objects.update_or_create(
-                        report=report,
-                        product_no=item.get('menu_no', 0),
-                        defaults={
-                            'product': item.get('menu_name', ''),
-                            'quantity': row.quantity,
-                            'sales_quantity': row.sales_quantity,
-                            'remaining_number': row.remaining,
-                            'total_sales': row.total_sales,
-                            'unit_price': item['price'],
-                            'sold_out': request.POST.get(f'sold_out_{item["menu_no"]}', 'off') == 'on',
-                            'popular': request.POST.get(f'popular_{item["menu_no"]}', 'off') == 'on',
-                            'unpopular': request.POST.get(f'unpopular_{item["menu_no"]}', 'off') == 'on'
-                        }
-                    )
-                    processed_product_nos.append(item.get('menu_no', 0))
-                # 現在のitem_dataに存在しない古いエントリを削除
-                report.entries.exclude(product_no__in=processed_product_nos).delete()
-                save_lines(report, discount_lines)
-                dqf.save_plans_and_events(report, request.POST, selected_location, report_date)
-        else:
-            context = {
-                'dates': dates,
-                'locations': locations,
-                'item_data': item_data,
-                'selected_date': selected_date,
-                'selected_location': selected_location,
-                'selected_person': selected_person,
-                'selected_weather': selected_weather,
-                'weather_options': weather_options,
-                'temp_options': temp_options,
-                'selected_temp': selected_temp,
-                'othersitem': others_item,
-                'service': service,
-                'comment': comment,
+            header = {
+                'location_no':service.no,
+                'person_in_charge': selected_person,
+                'weather': ','.join(selected_weather),
+                'temp': ','.join(selected_temp),
+                'total_quantity': total_quantity,
+                'sales_price_quantity_1': sales_price_quantity_1,
+                'sales_price_quantity_2': sales_price_quantity_2,
+                'sales_price_quantity_3': sales_price_quantity_3,
+                'total_sales_quantity': total_sales_quantity,
+                'total_remaining': total_remaining,
+                'total_revenue': total_revenue,
+                'others_sales_1': others_sales_1,
+                'others_price1': others_price1,
+                'others_sales_quantity1': others_sales_quantity1,
+                'others_sales_2': others_sales_2,
+                'others_price2': others_price2,
+                'others_sales_quantity2': others_sales_quantity2,
+                'total_others_sales': total_others_sales,
+                'no_rice_quantity': no_rice_quantity,
+                'extra_rice_quantity': extra_rice_quantity,
+                'coupon_type_600': coupon_type_600,
+                'coupon_type_700': coupon_type_700,
+                'coupon_type_750': coupon_type_750,
+                'discount_50': discount_50,
+                'discount_100': discount_100,
+                'service_name': service_name,
+                'service_price': service_price,
+                'service_type_600': service_type_600,
+                'service_type_700': service_type_700,
+                'service_type_750': service_type_750,
+                'service_type_100': service_type_100,
+                'total_discount': total_discount,
+                'paypay': paypay,
+                'digital_payment': digital_payment,
+                'cash': cash,
+                'sales_difference': sales_difference,
+                'departure_time': departure_time if departure_time else None,
+                'arrival_time': arrival_time if arrival_time else None,
+                'opening_time': opening_time if opening_time else None,
+                'sold_out_time': sold_out_time if sold_out_time else None,
+                'closing_time': closing_time if closing_time else None,
+                'gasolin': gasolin,
+                'highway': highway,
+                'parking': parking,
+                'part': part,
+                'others': others,
+                'comments': comment,
                 'food_count_setting': food_count_setting,
-                'unique_prices': unique_prices,
-                **(dqf.input_context(service, report_date) if report_date else {}),
-                **_stamp_coupon_context(service, report_date),
-                **_discount_context(service, discount_fields, bento_prices, [
-                    drc.EntryRow(it['menu_no'], it['price'], it['quantity'], it['quantity'],
-                                 is_large=not it['is_bento'])
-                    for it in item_data
-                ]),
+                'submitted_by': request.user,
+                **dqf.answer_fields(request.POST, service, report_date, total_sales_quantity,
+                                    total_remaining, sold_out_time, user=request.user),
             }
-            # 保存処理やバリデーションなどの処理をここに記述
-            return render(request, 'daily_report.html', context)
+            sent_at = timezone.now()
+
+            # C7: ヘッダ・明細・古エントリ削除をまとめてトランザクション保存。
+            # 行ロックで「表示〜送信の間に別の人が送った」を止め、ロックできる行が無い同時の初回送信は一意制約で止める
+            # （update_or_create は一意制約違反を「既存を更新」に切り替えてしまうので使わない）
+            try:
+                with transaction.atomic():
+                    report = same_day_location().select_for_update().first()
+                    created = False
+                    if report is None:
+                        try:
+                            with transaction.atomic():
+                                report = DailyReport.objects.create(
+                                    date=report_date, location=selected_location,
+                                    first_submitted_at=sent_at, last_submitted_at=sent_at, **header,
+                                )
+                                created = True
+                        except IntegrityError:
+                            report = same_day_location().select_for_update().first()
+                    if not created:
+                        status = drg.status_for(request.user, report)
+                        if status.blocked:
+                            raise _SendRefused(status)
+                        drg.keep_copy(report, request.user)
+                        for field, value in header.items():
+                            setattr(report, field, value)
+                        report.last_submitted_at = sent_at
+                        report.save()
+                    _save_report_details(report, item_data, rows_by_no, request.POST, discount_lines,
+                                         selected_location, report_date)
+            except _SendRefused as stop:
+                return refused(stop.status)
+        else:
+            return form_page(drg.status_for(request.user, same_day_location().select_related('submitted_by').first()))
 
         # クエスト演出キューに未読データがあれば演出ページへ、なければ完了ページへ
         if request.user.is_authenticated:
@@ -990,6 +1007,40 @@ def daily_report_view(request):
         'service': service,
         'selected_person': selected_person  # first_nameを渡す
     })
+
+
+class _SendRefused(Exception):
+    def __init__(self, status):
+        super().__init__(status.refusal)
+        self.status = status
+
+
+def _save_report_details(report, item_data, rows_by_no, post, discount_lines, selected_location, report_date):
+    """日計表の明細・割引明細・明日以降の予定を、送信した内容で置き換える。"""
+    processed_product_nos = []
+    for item in item_data:
+        row = rows_by_no[item['menu_no']]
+        DailyReportEntry.objects.update_or_create(
+            report=report,
+            product_no=item.get('menu_no', 0),
+            defaults={
+                'product': item.get('menu_name', ''),
+                'quantity': row.quantity,
+                'sales_quantity': row.sales_quantity,
+                'remaining_number': row.remaining,
+                'total_sales': row.total_sales,
+                'unit_price': item['price'],
+                'sold_out': post.get(f'sold_out_{item["menu_no"]}', 'off') == 'on',
+                'popular': post.get(f'popular_{item["menu_no"]}', 'off') == 'on',
+                'unpopular': post.get(f'unpopular_{item["menu_no"]}', 'off') == 'on'
+            }
+        )
+        processed_product_nos.append(item.get('menu_no', 0))
+    # 現在のitem_dataに存在しない古いエントリを削除
+    report.entries.exclude(product_no__in=processed_product_nos).delete()
+    save_lines(report, discount_lines)
+    dqf.save_plans_and_events(report, post, selected_location, report_date)
+
 
 def _stamp_coupon_context(location, report_date, open_details=False):
     """日計表の割引に出す「スタンプカードのクーポン」（見せるだけ）。失敗しても日計表は止めない。"""

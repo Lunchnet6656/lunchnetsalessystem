@@ -56,6 +56,16 @@
     </div>
     <button type="submit" id="display-data-btn" name="action" value="display" class="btn btn-primary w-100 py-3">データを表示</button>
 
+        {% if item_data and sent_status %}
+            <div class="alert {% if sent_status.blocked %}alert-danger{% else %}alert-warning{% endif %} dr-sent-status mt-3 mb-0" role="alert"
+                 id="sent-status" data-blocked="{{ sent_status.blocked|yesno:'1,0' }}"
+                 {% if sent_status.sent_at %}data-sent-at="{{ sent_status.sent_at|date:'c' }}"{% endif %}
+                 {% if restore_draft %}data-restore-draft="1"{% endif %}>
+                <strong>{{ sent_status.title }}</strong>
+                <span>{{ sent_status.detail }}</span>
+            </div>
+        {% endif %}
+
         {% if item_data %}
             <div id="bento-section">
             <h2 class="bg-dark text-white mt-4">お弁当一覧</h2>
@@ -416,7 +426,11 @@
                 </div>
                 <!-- 送信ボタン -->
                 <div class="mb-3">
+                    {% if sent_status.blocked %}
+                    <button type="button" class="btn btn-secondary w-100 py-3" id="submit-button" disabled aria-disabled="true">送信不可</button>
+                    {% else %}
                     <button type="submit" name="action" value="send" class="btn btn-success w-100 py-3 btn-incomplete" id="submit-button">送信</button>
+                    {% endif %}
                 </div>
             <!-- スマホ用セクションナビゲーション -->
             <nav class="section-nav d-md-none">
